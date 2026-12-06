@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS canal (
     ultima_vez DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS canales_abandonados (
+    codigo VARCHAR(6) PRIMARY KEY REFERENCES canal(codigo) ON DELETE CASCADE
+);
+
 -- Configuración local por código de canal. El audio no se almacena aquí.
 CREATE TABLE IF NOT EXISTS channel_sound_config (
     channel_code VARCHAR(6) PRIMARY KEY,

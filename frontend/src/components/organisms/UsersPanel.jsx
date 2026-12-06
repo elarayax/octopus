@@ -2,7 +2,7 @@ import { StatusDot } from '../atoms';
 
 function UserRow({ user }) {
   return (
-    <li className={`users-panel__row ${user.online ? '' : 'users-panel__row--offline'}`}>
+    <li className="users-panel__row">
       {user.avatar ? (
         <img className="users-panel__avatar" src={user.avatar} alt="" />
       ) : (
@@ -10,31 +10,30 @@ function UserRow({ user }) {
           {(user.name || '?').charAt(0).toUpperCase()}
         </span>
       )}
-      <span className="users-panel__name">
+      <span className="users-panel__name" title={user.name}>
         {user.name}
         {user.self && <em className="users-panel__you">(tú)</em>}
       </span>
-      <span className="users-panel__status" title={user.online ? 'Activo' : 'Inactivo'}>
-        <StatusDot tone={user.online ? 'success' : 'idle'} />
-        {user.online ? 'Activo' : 'Inactivo'}
+      <span className="users-panel__status" title="En línea">
+        <StatusDot tone="success" />
       </span>
     </li>
   );
 }
 
-/**
- * Lista de usuarios: tú y los peers conectados (activos) primero,
- * luego los conocidos de sesiones anteriores (inactivos).
- */
 export function UsersPanel({ users }) {
+  const connected = users.filter((user) => user.online);
+
   return (
     <div className="panel users-panel">
-      <h4 className="users-panel__title">👥 Usuarios</h4>
-      {users.length === 0 ? (
-        <p className="users-panel__empty">Aún no hay usuarios conocidos.</p>
+      <h2 className="users-panel__title channel-section__heading" id="channel-users-heading">
+        Conectados <span>{connected.length}</span>
+      </h2>
+      {connected.length === 0 ? (
+        <p className="users-panel__empty">Sin usuarios conectados.</p>
       ) : (
         <ul className="users-panel__list">
-          {users.map((u, i) => (
+          {connected.map((u, i) => (
             <UserRow key={`${u.name}-${i}`} user={u} />
           ))}
         </ul>

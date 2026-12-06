@@ -106,7 +106,7 @@ func (a *App) initDB() error {
 
 	// Restaurar el último canal activo
 	var lastCanalID int
-	if err := db.QueryRow(`SELECT id FROM canal ORDER BY ultima_vez DESC LIMIT 1`).Scan(&lastCanalID); err == nil && lastCanalID > 0 {
+	if err := db.QueryRow(`SELECT id FROM canal WHERE codigo NOT IN (SELECT codigo FROM canales_abandonados) ORDER BY ultima_vez DESC LIMIT 1`).Scan(&lastCanalID); err == nil && lastCanalID > 0 {
 		a.currentChannelID = lastCanalID
 	} else {
 		a.currentChannelID = 1
@@ -253,6 +253,7 @@ func (a *App) GetCanales() []CanalEntry {
 	rows, err := a.db.Query(`
 		SELECT codigo, nombre, subtitulo, icono, ultima_vez
 		FROM canal
+		WHERE codigo NOT IN (SELECT codigo FROM canales_abandonados)
 		ORDER BY ultima_vez DESC
 	`)
 	if err != nil {

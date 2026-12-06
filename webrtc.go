@@ -34,6 +34,7 @@ type PeerSession struct {
 	pc  *webrtc.PeerConnection
 	dc  *webrtc.DataChannel // texto: fiable y ordenado
 	dca *webrtc.DataChannel // audio: no fiable, sin orden (baja latencia)
+	dcv *webrtc.DataChannel // video: no fiable, sin orden (frames JPEG)
 }
 
 func generateRoomCode() string {
@@ -229,6 +230,7 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 			runtime.EventsEmit(a.ctx, "peer_connected", remoteID)
 			// Handshake: presentarse (nombre) y compartir el avatar propio
 			a.sendHello(dc)
+			a.sendVoiceRoster(remoteID, dc)
 			a.sendAvatarTo(dc)
 			// Presentarle también los demás usuarios conocidos (topología
 			// estrella: los clientes no se hablan directo entre ellos)
@@ -250,6 +252,12 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		var pkt Packet
 		if err := json.Unmarshal(msg.Data, &pkt); err == nil {
+			if dc.Label() == "video" || pkt.Type == "video" {
+				if dc.Label() == "video" && pkt.Type == "video" {
+					a.receiveVideo(remoteID, pkt, string(msg.Data))
+				}
+				return
+			}
 			a.handlePacket(remoteID, pkt)
 
 			// Retransmitir a los demás peers por el canal adecuado
@@ -387,19 +395,26 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 	case "voice_join":
 		if code != a.myCode {
 			a.mu.Lock()
-			_, alreadyJoined := a.voicePeers[code]
-			a.voicePeers[code] = true
+			previous, alreadyJoined := a.voicePeers[code]
+			pkt.Code = code
+			pkt.Status = normalizeVoiceAvailability(pkt.Status)
+			a.voicePeers[code] = pkt
 			a.mu.Unlock()
 			if !alreadyJoined {
 				runtime.EventsEmit(a.ctx, "voice_peer_joined", code)
+			} else if previous.Status != pkt.Status || previous.Room != pkt.Room {
+				runtime.EventsEmit(a.ctx, "voice_peer_updated", code)
 			}
 		}
 
 	case "voice_leave":
 		if code != a.myCode {
 			a.mu.Lock()
-			_, wasJoined := a.voicePeers[code]
-			delete(a.voicePeers, code)
+			member, wasJoined := a.voicePeers[code]
+			wasJoined = wasJoined && (member.Room == "" || pkt.Room == "" || member.Room == pkt.Room)
+			if wasJoined {
+				delete(a.voicePeers, code)
+			}
 			a.mu.Unlock()
 			if wasJoined {
 				runtime.EventsEmit(a.ctx, "voice_peer_left", code)
@@ -461,6 +476,14 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 		var info ChannelInfo
 		if err := json.Unmarshal([]byte(pkt.Channel), &info); err == nil && info.Nombre != "" {
 			a.mu.Lock()
+			if a.db != nil {
+				var left bool
+				err := a.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM canales_abandonados WHERE codigo = ?)`, code).Scan(&left)
+				if err != nil || left {
+					a.mu.Unlock()
+					return
+				}
+			}
 			a.currentChannelID = a.upsertCanal(code, info.Nombre, info.Subtitulo, info.Icono)
 			a.updateCanalInfo(a.currentChannelID, info.Nombre, info.Subtitulo, info.Icono)
 			a.mu.Unlock()
@@ -545,11 +568,19 @@ func (a *App) handleIncomingOffer(fromPeerID, offerB64 string) {
 	a.mu.Unlock()
 
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
-		if dc.Label() == "audio" {
+		a.mu.Lock()
+		switch dc.Label() {
+		case "audio":
 			session.dca = dc
-		} else {
+		case "video":
+			session.dcv = dc
+		case "chat":
 			session.dc = dc
+		default:
+			a.mu.Unlock()
+			return
 		}
+		a.mu.Unlock()
 		a.setupDataChannel(fromPeerID, dc)
 	})
 
@@ -703,29 +734,91 @@ func (a *App) removePeer(id string) {
 // SetVoicePresence notifies connected peers when this user joins or leaves voice.
 func (a *App) SetVoicePresence(joined bool) {
 	a.mu.Lock()
-	username, code := a.username, a.myCode
-	sessions := make([]*PeerSession, 0, len(a.peers))
-	for _, s := range a.peers {
-		sessions = append(sessions, s)
-	}
-	a.mu.Unlock()
-
+	room := a.voiceRoomCode
 	typeName := "voice_leave"
+	a.voiceRoomID, a.voiceRoomCode = 0, ""
 	if joined {
+		a.voiceRoomID, a.voiceRoomCode = a.currentChannelID, a.currentChannelCodeLocked()
+		room = a.voiceRoomCode
 		typeName = "voice_join"
 	}
-	data, err := json.Marshal(Packet{Type: typeName, Sender: username, Code: code})
-	if err != nil {
+	packet := a.voiceAnnouncementLocked(typeName, room)
+	channels := a.voiceAnnouncementChannelsLocked(room)
+	a.mu.Unlock()
+	for _, ch := range channels {
+		sendVoicePresence(ch, packet)
+	}
+}
+
+func (a *App) SetVoiceAvailability(status string) {
+	a.mu.Lock()
+	a.voiceAvailability = normalizeVoiceAvailability(status)
+	if a.voiceRoomID == 0 || a.voiceRoomID != a.currentChannelID {
+		a.mu.Unlock()
 		return
 	}
-	for _, s := range sessions {
-		ch := s.dca
-		if ch == nil || ch.ReadyState() != webrtc.DataChannelStateOpen {
-			ch = s.dc
+	packet := a.voiceAnnouncementLocked("voice_join", a.voiceRoomCode)
+	channels := a.voiceAnnouncementChannelsLocked(packet.Room)
+	a.mu.Unlock()
+	for _, ch := range channels {
+		sendVoicePresence(ch, packet)
+	}
+}
+
+func normalizeVoiceAvailability(status string) string {
+	switch status {
+	case "away", "busy", "invisible":
+		return status
+	default:
+		return "available"
+	}
+}
+
+func (a *App) voiceAnnouncementLocked(kind, room string) Packet {
+	return Packet{Type: kind, Sender: a.username, Code: a.myCode, Room: room, Status: a.voiceAvailability}
+}
+
+func (a *App) voiceAnnouncementChannelsLocked(room string) []*webrtc.DataChannel {
+	channels := make([]*webrtc.DataChannel, 0, len(a.peers))
+	for id, s := range a.peers {
+		if id == room || (a.isHost && room == a.myCode) {
+			channels = append(channels, s.dc)
 		}
-		if ch != nil && ch.ReadyState() == webrtc.DataChannelStateOpen {
-			_ = ch.SendText(string(data))
+	}
+	return channels
+}
+
+func (a *App) peerInVoiceLocked(code, room string) bool {
+	member, ok := a.voicePeers[code]
+	return ok && (member.Room == "" || member.Room == room)
+}
+
+func (a *App) sendVoiceRoster(remoteID string, ch *webrtc.DataChannel) {
+	a.mu.Lock()
+	var roster []Packet
+	if a.voiceRoomID != 0 && a.voiceRoomID == a.currentChannelID &&
+		(remoteID == a.voiceRoomCode || (a.isHost && a.voiceRoomCode == a.myCode)) {
+		roster = append(roster, a.voiceAnnouncementLocked("voice_join", a.voiceRoomCode))
+	}
+	if a.isHost {
+		for code, member := range a.voicePeers {
+			if a.peerInVoiceLocked(code, a.myCode) {
+				roster = append(roster, member)
+			}
 		}
+	}
+	a.mu.Unlock()
+	for _, packet := range roster {
+		sendVoicePresence(ch, packet)
+	}
+}
+
+func sendVoicePresence(ch *webrtc.DataChannel, packet Packet) {
+	if ch == nil || ch.ReadyState() != webrtc.DataChannelStateOpen {
+		return
+	}
+	if data, err := json.Marshal(packet); err == nil {
+		_ = ch.SendText(string(data))
 	}
 }
 
@@ -816,6 +909,12 @@ func (a *App) ConnectToPeer(input string) string {
 		delete(a.peers, target)
 		delete(a.voicePeers, target)
 	}
+	if a.db != nil {
+		if _, err := a.db.Exec(`DELETE FROM canales_abandonados WHERE codigo = ?`, target); err != nil {
+			a.mu.Unlock()
+			return "Error al recuperar el canal."
+		}
+	}
 	a.connectingPeers[target] = true
 	a.isHost = false
 	a.currentChannelID = a.upsertCanal(target, "Chat P2P", "Texto & Voz en Vivo", "🐙")
@@ -861,6 +960,19 @@ func (a *App) ConnectToPeer(input string) string {
 	}
 	session.dca = dca
 
+	dcv, err := pc.CreateDataChannel("video", &webrtc.DataChannelInit{
+		MaxRetransmits: &maxRetransmits,
+		Ordered:        &unordered,
+	})
+	if err != nil {
+		a.mu.Lock()
+		delete(a.connectingPeers, target)
+		a.mu.Unlock()
+		_ = pc.Close()
+		return fmt.Sprintf("Error creando canal de video: %s", err.Error())
+	}
+	session.dcv = dcv
+
 	a.mu.Lock()
 	if old, exists := a.peers[target]; exists {
 		if old.pc != nil {
@@ -873,6 +985,7 @@ func (a *App) ConnectToPeer(input string) string {
 
 	a.setupDataChannel(target, dc)
 	a.setupDataChannel(target, dca)
+	a.setupDataChannel(target, dcv)
 
 	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
 		if state == webrtc.ICEConnectionStateDisconnected || state == webrtc.ICEConnectionStateFailed || state == webrtc.ICEConnectionStateClosed {

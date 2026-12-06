@@ -28,7 +28,11 @@ type Packet struct {
 	Type    string `json:"type"` // text/audio/hello/avatar/bye/image/history/roster/channel/voice_join/voice_leave
 	Sender  string `json:"sender"`
 	Text    string `json:"text,omitempty"`
-	Audio   string `json:"audio,omitempty"`   // base64 encoded PCM chunk
+	Audio   string `json:"audio,omitempty"` // base64 encoded PCM chunk
+	Video   string `json:"video,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+	Room    string `json:"room,omitempty"`
+	Status  string `json:"status,omitempty"`
 	Code    string `json:"code,omitempty"`    // código fijo del equipo emisor
 	Avatar  string `json:"avatar,omitempty"`  // base64 del WebP (estático o animado)
 	Image   string `json:"image,omitempty"`   // base64 del WebP de chat
@@ -46,10 +50,12 @@ type ChannelInfo struct {
 
 // UserEntry es una fila de la lista de usuarios para la UI
 type UserEntry struct {
-	Name   string `json:"name"`
-	Online bool   `json:"online"`
-	Avatar string `json:"avatar"`
-	Self   bool   `json:"self"`
+	Name        string `json:"name"`
+	Online      bool   `json:"online"`
+	Avatar      string `json:"avatar"`
+	Self        bool   `json:"self"`
+	Code        string `json:"code,omitempty"`
+	VoiceStatus string `json:"voiceStatus,omitempty"`
 }
 
 type NodeInfo struct {
@@ -58,19 +64,22 @@ type NodeInfo struct {
 }
 
 type App struct {
-	ctx              context.Context
-	username         string
-	myCode           string
-	myPort           string
-	isHost           bool
-	peers            map[string]*PeerSession
-	connectingPeers  map[string]bool
-	onlineSet        map[string]bool // presencia por código (directorio vive en SQLite)
-	voicePeers       map[string]bool // peers que anunciaron presencia en el canal de voz
-	currentChannelID int             // canal activo (mensajes e identidad visibles)
-	stopPoll         chan struct{}
-	db               *sql.DB
-	mu               sync.Mutex
+	ctx               context.Context
+	username          string
+	myCode            string
+	myPort            string
+	isHost            bool
+	peers             map[string]*PeerSession
+	connectingPeers   map[string]bool
+	onlineSet         map[string]bool   // presencia por código (directorio vive en SQLite)
+	voicePeers        map[string]Packet // anuncios de entrada y disponibilidad en voz
+	voiceRoomID       int
+	voiceRoomCode     string
+	voiceAvailability string
+	currentChannelID  int // canal activo (mensajes e identidad visibles)
+	stopPoll          chan struct{}
+	db                *sql.DB
+	mu                sync.Mutex
 }
 
 func NewApp() *App {
@@ -79,7 +88,7 @@ func NewApp() *App {
 		peers:           make(map[string]*PeerSession),
 		connectingPeers: make(map[string]bool),
 		onlineSet:       make(map[string]bool),
-		voicePeers:      make(map[string]bool),
+		voicePeers:      make(map[string]Packet),
 	}
 }
 
@@ -178,6 +187,12 @@ func (a *App) SwitchToCanal(codigo string) string {
 		return "Código vacío"
 	}
 	a.mu.Lock()
+	if a.db != nil {
+		if _, err := a.db.Exec(`DELETE FROM canales_abandonados WHERE codigo = ?`, codigo); err != nil {
+			a.mu.Unlock()
+			return "No se pudo recuperar el canal."
+		}
+	}
 	info, id := a.getCanalByCodigo(codigo)
 	if id == 0 || id == a.currentChannelID {
 		id = a.upsertCanal(codigo, info.Nombre, info.Subtitulo, info.Icono)
@@ -189,6 +204,45 @@ func (a *App) SwitchToCanal(codigo string) string {
 	runtime.EventsEmit(a.ctx, "channel_info", info)
 	runtime.EventsEmit(a.ctx, "channel_switched", codigo)
 	return "OK"
+}
+
+// LeaveChannel retira el canal de la lista local y conserva su historial.
+func (a *App) LeaveChannel(code string) error {
+	personalCode := a.GetPersonalChannelCode()
+	if code == "" || code == "LOCAL" || code == personalCode {
+		return fmt.Errorf("no puedes abandonar tu canal personal")
+	}
+
+	a.mu.Lock()
+	if a.db == nil || a.currentChannelCodeLocked() != code || a.connectingPeers[code] {
+		a.mu.Unlock()
+		return fmt.Errorf("el canal ya no está seleccionado o se está conectando")
+	}
+
+	fallbackCode := personalCode
+	info, id := a.getCanalByCodigo(fallbackCode)
+	if id == a.currentChannelID {
+		fallbackCode = "LOCAL"
+		info, id = a.getCanalByCodigo(fallbackCode)
+	}
+	if id == 0 || id == a.currentChannelID {
+		a.mu.Unlock()
+		return fmt.Errorf("no se encontró el canal local")
+	}
+	if _, err := a.db.Exec(`INSERT OR IGNORE INTO canales_abandonados (codigo) VALUES (?)`, code); err != nil {
+		a.mu.Unlock()
+		return fmt.Errorf("no se pudo quitar el canal de la lista: %w", err)
+	}
+	a.currentChannelID = id
+	a.isHost = a.myCode != "" && a.myCode == fallbackCode
+	a.mu.Unlock()
+
+	a.removePeer(code)
+	runtime.WindowSetTitle(a.ctx, info.Nombre)
+	runtime.EventsEmit(a.ctx, "channel_info", info)
+	runtime.EventsEmit(a.ctx, "channel_switched", fallbackCode)
+	runtime.EventsEmit(a.ctx, "peer_disconnected", code)
+	return nil
 }
 
 func (a *App) GetNodeInfo() NodeInfo {
@@ -204,6 +258,10 @@ func (a *App) GetNodeInfo() NodeInfo {
 func (a *App) GetCurrentChannelCode() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.currentChannelCodeLocked()
+}
+
+func (a *App) currentChannelCodeLocked() string {
 	if a.db == nil || a.currentChannelID == 0 {
 		return ""
 	}
@@ -229,6 +287,13 @@ func (a *App) GetUsers() []UserEntry {
 	for k, v := range a.onlineSet {
 		online[k] = v
 	}
+	room := a.currentChannelCodeLocked()
+	voiceStatus := make(map[string]string, len(a.voicePeers))
+	for code, member := range a.voicePeers {
+		if member.Room == "" || member.Room == room {
+			voiceStatus[code] = normalizeVoiceAvailability(member.Status)
+		}
+	}
 	a.mu.Unlock()
 
 	users := []UserEntry{{Name: own, Online: true, Avatar: a.avatarDataURL(), Self: true}}
@@ -242,7 +307,7 @@ func (a *App) GetUsers() []UserEntry {
 		if m.Avatar != "" {
 			avatar = "data:image/webp;base64," + m.Avatar
 		}
-		entry := UserEntry{Name: m.Nombre, Online: online[m.Codigo], Avatar: avatar}
+		entry := UserEntry{Name: m.Nombre, Online: online[m.Codigo], Avatar: avatar, Code: m.Codigo, VoiceStatus: voiceStatus[m.Codigo]}
 		if entry.Online {
 			activos = append(activos, entry)
 		} else {

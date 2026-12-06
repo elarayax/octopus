@@ -16,9 +16,9 @@
 .btn--neutral   { background-color: var(--color-neutral); }
 .btn--secondary { background-color: var(--color-secondary); }
 .btn--primary   { background-color: var(--color-primary); color: #fff; }
-.btn--info      { background-color: var(--color-info); color: #fff; }
-.btn--danger    { background-color: var(--color-danger); color: #fff; }
-.btn--success   { background-color: var(--color-success); color: #04211a; }
+.btn--info      { background-color: var(--color-info); color: #08142b; }
+.btn--danger    { background-color: var(--color-danger); color: var(--color-danger-dark); }
+.btn--success   { background-color: var(--color-success); color: #052e16; }
 .btn--ghost     { background-color: transparent; border-color: var(--color-border); }
 .btn--ghost:hover:not(:disabled) { border-color: var(--color-border-strong); }
 

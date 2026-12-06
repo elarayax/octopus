@@ -1,3 +1,4 @@
+import { useId, useState } from 'react';
 import { Button } from '../atoms';
 
 function ChannelIcon({ icono }) {
@@ -16,20 +17,76 @@ export function ChannelsPanel({
   onSwitch,
   onConnect,
 }) {
-  if (!channels || channels.length === 0) {
-    return (
-      <section className="panel channels-panel">
-        <h3 className="panel__title">Canales</h3>
-        <p className="channels-panel__empty">Aún no hay canales guardados.</p>
-      </section>
-    );
-  }
+  const [query, setQuery] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [invite, setInvite] = useState('');
+  const addFormId = useId();
+  const code = invite.trim().toUpperCase();
+  const term = query.trim().toLowerCase();
+  const results = (channels ?? []).filter(({ nombre }) =>
+    !term || nombre?.toLowerCase().includes(term)
+  );
 
   return (
     <section className="panel channels-panel">
-      <h3 className="panel__title">Canales</h3>
+      <div className="channels-panel__heading">
+        <h2 className="workspace-title">Canales</h2>
+        <button
+          type="button"
+          className="channels-panel__add-toggle"
+          aria-label="Agregar canal"
+          title="Agregar canal"
+          aria-expanded={adding}
+          aria-controls={addFormId}
+          onClick={() => setAdding((open) => !open)}
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+      </div>
+      <form
+        id={addFormId}
+        className="channels-panel__add"
+        hidden={!adding}
+        onSubmit={(event) => {
+          event.preventDefault();
+          onConnect(code);
+        }}
+      >
+        <label htmlFor={`${addFormId}-code`}>ID del canal</label>
+        <input
+          id={`${addFormId}-code`}
+          className="input"
+          placeholder="Ej. YDSCQT"
+          autoComplete="off"
+          spellCheck={false}
+          value={invite}
+          onChange={(event) => setInvite(event.target.value)}
+        />
+        <Button type="submit" variant="info" size="sm" disabled={!/^[A-Z0-9]{6}$/.test(code) || connectingCodes.includes(code)}>
+          Unirse
+        </Button>
+      </form>
+      <div className="channels-panel__search">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="5.5" />
+          <path d="m15 15 4 4" />
+        </svg>
+        <input
+          className="input"
+          type="search"
+          aria-label="Buscar canal"
+          placeholder="Buscar canal"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      {results.length === 0 && (
+        <p className="channels-panel__empty">{term ? 'No hay coincidencias.' : 'Aún no hay canales guardados.'}</p>
+      )}
       <ul className="channels-panel__list">
-        {channels.map((c) => {
+        {results.map((c) => {
           const isPersonal = c.codigo === ownCode;
           const isLocal = c.codigo === 'LOCAL';
           const isSelected = c.codigo === selectedCode;
@@ -48,7 +105,7 @@ export function ChannelsPanel({
 
           return (
             <li key={c.codigo} className={rowClasses}>
-              <button className="channel-row__main" onClick={() => onSwitch(c.codigo)} title="Cambiar a este canal">
+              <button className="channel-row__main" onClick={() => onSwitch(c.codigo)} aria-pressed={isSelected} title="Cambiar a este canal">
                 <ChannelIcon icono={c.icono} />
                 <div className="channel-row__text">
                   <span className="channel-row__name">{c.nombre}</span>

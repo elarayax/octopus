@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Button } from '../atoms';
-import { InputWithButton } from '../molecules';
+import { Button, Input } from '../atoms';
 
 export function ChatInput({ onSend, onSendImage }) {
   const [text, setText] = useState('');
 
-  const submit = async () => {
+  const submit = async (event) => {
+    event.preventDefault();
     if (!text.trim()) return;
     const current = text;
     setText('');
@@ -13,24 +13,26 @@ export function ChatInput({ onSend, onSendImage }) {
   };
 
   return (
-    <div className="chat-input">
+    <form className="chat-input" onSubmit={submit}>
       <Button
-        variant="secondary"
+        variant="ghost"
+        size="sm"
         className="chat-input__attach"
         onClick={onSendImage}
+        aria-label="Adjuntar imagen"
         title="Enviar imagen (PNG, JPG, GIF, WebP)"
       >
-        📎
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M8 12v-5a4 4 0 0 1 8 0v10a5 5 0 0 1-10 0V8m4 0v9a1.5 1.5 0 0 0 3 0V7" />
+        </svg>
       </Button>
-      <InputWithButton
+      <Input
         value={text}
-        onChange={setText}
-        placeholder="Escribe un mensaje..."
-        buttonLabel="Enviar"
-        variant="primary"
-        onSubmit={submit}
-        submitOnEnter
+        onChange={(event) => setText(event.target.value)}
+        aria-label="Escribe un mensaje en #chat"
+        placeholder="Escribe un mensaje en #chat…"
       />
-    </div>
+      <Button type="submit" variant="secondary" size="sm" className="chat-input__send">Enviar</Button>
+    </form>
   );
 }

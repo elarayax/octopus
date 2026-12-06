@@ -5,6 +5,7 @@ import {
   GetPersonalChannelCode,
   SwitchToCanal,
   ConnectToPeer,
+  LeaveChannel,
 } from '../../wailsjs/go/main/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 
@@ -12,7 +13,7 @@ import { EventsOn } from '../../wailsjs/runtime/runtime';
  * Historial de canales recientes. Permite cambiar de canal (sin conectar)
  * o conectarse directamente a uno.
  */
-export function useChannels({ onSwitch, notify, connectedCodes = [] }) {
+export function useChannels({ onSwitch, notify, connectedCodes = [], serverReady }) {
   const [channels, setChannels] = useState([]);
   const [personalCode, setPersonalCode] = useState('');
   const [selectedCode, setSelectedCode] = useState('');
@@ -69,8 +70,16 @@ export function useChannels({ onSwitch, notify, connectedCodes = [] }) {
 
   const connectTo = useCallback(
     async (codigo) => {
+      if (codigo === personalCode) {
+        notify('Ese es el ID de tu propio canal.', 'error');
+        return;
+      }
       if (connectedCodes.includes(codigo)) {
-        notify(`Ya estás conectado a ${codigo}.`, 'success');
+        await switchTo(codigo);
+        return;
+      }
+      if (!serverReady) {
+        notify('Inicia el servidor antes de conectarte a otro canal.', 'error');
         return;
       }
       if (connectingCodes.includes(codigo)) return;
@@ -102,8 +111,20 @@ export function useChannels({ onSwitch, notify, connectedCodes = [] }) {
         notify(`No se pudo conectar: ${err}`, 'error');
       }
     },
-    [notify, connectedCodes, connectingCodes]
+    [notify, connectedCodes, connectingCodes, personalCode, serverReady, switchTo]
   );
 
-  return { channels, personalCode, selectedCode, connectingCodes, refresh, switchTo, connectTo };
+  const leave = async (code) => {
+    try {
+      await LeaveChannel(code);
+      notify('Abandonaste el canal.', 'success');
+    } catch (err) {
+      notify(`No se pudo abandonar el canal: ${err}`, 'error');
+    }
+  };
+
+  const canLeave = Boolean(personalCode && selectedCode && selectedCode !== 'LOCAL' &&
+    selectedCode !== personalCode && !connectingCodes.includes(selectedCode));
+
+  return { channels, personalCode, selectedCode, connectingCodes, refresh, switchTo, connectTo, canLeave, leave };
 }

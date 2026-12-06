@@ -19,9 +19,11 @@ func main() {
 
 	// Create application with options
 	err := wails.Run(&options.App{
-		Title:  "chat",
-		Width:  1024,
-		Height: 768,
+		Title:     "chat",
+		Width:     1024,
+		Height:    768,
+		MinWidth:  820,
+		MinHeight: 520,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

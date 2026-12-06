@@ -28,21 +28,15 @@ export function GetUsername():Promise<string>;
 
 export function GetUsers():Promise<Array<main.UserEntry>>;
 
+export function LeaveChannel(arg1:string):Promise<void>;
+
 export function LoadCustomCSS():Promise<string>;
 
 export function LoadCustomLayout():Promise<main.ModLayout>;
 
-export function OpenModsFolder():Promise<string>;
-
-export function LoadCustomVideoCSS():Promise<string>;
-
 export function LoadModSound(arg1:string):Promise<main.ModSoundAsset>;
 
-export function NotifyDesktop(arg1:string,arg2:string):Promise<string>;
-
 export function OpenModsFolder():Promise<string>;
-
-export function ReactToMessage(arg1:string,arg2:string):Promise<string>;
 
 export function SaveChannelSoundConfig(arg1:string,arg2:string):Promise<void>;
 
@@ -51,6 +45,8 @@ export function SendAudio(arg1:string):Promise<string>;
 export function SendImageFromDialog():Promise<string>;
 
 export function SendMessage(arg1:string):Promise<string>;
+
+export function SendVideo(arg1:string,arg2:string):Promise<string>;
 
 export function SetAudioPrefs(arg1:number,arg2:number):Promise<void>;
 
@@ -61,6 +57,8 @@ export function SetChannelIconFromDialog():Promise<string>;
 export function SetChannelInfo(arg1:string,arg2:string,arg3:string):Promise<main.ChannelInfo>;
 
 export function SetUsername(arg1:string):Promise<string>;
+
+export function SetVoiceAvailability(arg1:string):Promise<void>;
 
 export function SetVoicePresence(arg1:boolean):Promise<void>;
 

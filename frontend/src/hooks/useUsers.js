@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { GetUsers } from '../../wailsjs/go/main/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 
@@ -8,10 +8,14 @@ import { EventsOn } from '../../wailsjs/runtime/runtime';
  */
 export function useUsers() {
   const [users, setUsers] = useState([]);
+  const requestId = useRef(0);
 
   const refresh = useCallback(() => {
+    const id = ++requestId.current;
     GetUsers()
-      .then((list) => setUsers(list || []))
+      .then((list) => {
+        if (id === requestId.current) setUsers(list || []);
+      })
       .catch((err) => console.error('Error cargando usuarios:', err));
   }, []);
 
@@ -21,8 +25,15 @@ export function useUsers() {
       EventsOn('peer_connected', refresh),
       EventsOn('peer_disconnected', refresh),
       EventsOn('peer_info', refresh),
+      EventsOn('voice_peer_joined', refresh),
+      EventsOn('voice_peer_left', refresh),
+      EventsOn('voice_peer_updated', refresh),
+      EventsOn('channel_switched', refresh),
     ];
-    return () => offs.forEach((off) => off());
+    return () => {
+      requestId.current += 1;
+      offs.forEach((off) => off());
+    };
   }, [refresh]);
 
   // Mapa nombre -> avatar para pintar fotos en los mensajes del chat

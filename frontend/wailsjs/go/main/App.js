@@ -54,6 +54,10 @@ export function GetUsers() {
   return window['go']['main']['App']['GetUsers']();
 }
 
+export function LeaveChannel(arg1) {
+  return window['go']['main']['App']['LeaveChannel'](arg1);
+}
+
 export function LoadCustomCSS() {
   return window['go']['main']['App']['LoadCustomCSS']();
 }
@@ -62,24 +66,12 @@ export function LoadCustomLayout() {
   return window['go']['main']['App']['LoadCustomLayout']();
 }
 
-export function LoadCustomVideoCSS() {
-  return window['go']['main']['App']['LoadCustomVideoCSS']();
-}
-
 export function LoadModSound(arg1) {
   return window['go']['main']['App']['LoadModSound'](arg1);
 }
 
-export function NotifyDesktop(arg1, arg2) {
-  return window['go']['main']['App']['NotifyDesktop'](arg1, arg2);
-}
-
 export function OpenModsFolder() {
   return window['go']['main']['App']['OpenModsFolder']();
-}
-
-export function ReactToMessage(arg1, arg2) {
-  return window['go']['main']['App']['ReactToMessage'](arg1, arg2);
 }
 
 export function SaveChannelSoundConfig(arg1, arg2) {
@@ -96,6 +88,10 @@ export function SendImageFromDialog() {
 
 export function SendMessage(arg1) {
   return window['go']['main']['App']['SendMessage'](arg1);
+}
+
+export function SendVideo(arg1, arg2) {
+  return window['go']['main']['App']['SendVideo'](arg1, arg2);
 }
 
 export function SetAudioPrefs(arg1, arg2) {
@@ -116,6 +112,10 @@ export function SetChannelInfo(arg1, arg2, arg3) {
 
 export function SetUsername(arg1) {
   return window['go']['main']['App']['SetUsername'](arg1);
+}
+
+export function SetVoiceAvailability(arg1) {
+  return window['go']['main']['App']['SetVoiceAvailability'](arg1);
 }
 
 export function SetVoicePresence(arg1) {

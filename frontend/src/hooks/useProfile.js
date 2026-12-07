@@ -15,14 +15,17 @@ export function useProfile({ notify }) {
       .catch((err) => console.error('Error cargando avatar:', err));
   }, []);
 
-  const save = useCallback(async () => {
+  const save = useCallback(async (username) => {
     try {
       const name = await SetUsername(username);
+      setUsername(name);
       notify(`Nombre guardado: ${name}`, 'success');
+      return true;
     } catch (err) {
       notify(`No se pudo guardar el nombre: ${err}`, 'error');
+      return false;
     }
-  }, [username, notify]);
+  }, [notify]);
 
   const pickAvatar = useCallback(async () => {
     try {
@@ -39,5 +42,5 @@ export function useProfile({ notify }) {
     }
   }, [notify]);
 
-  return { username, setUsername, save, avatar, pickAvatar };
+  return { username, save, avatar, pickAvatar };
 }

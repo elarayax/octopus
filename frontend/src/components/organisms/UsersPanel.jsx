@@ -1,6 +1,8 @@
 import { StatusDot } from '../atoms';
+import { VoicePresenceDot } from './VoiceDock';
 
-function UserRow({ user }) {
+function UserRow({ user, localVoicePresence }) {
+  const voicePresence = user.self ? localVoicePresence : user.voiceStatus;
   return (
     <li className="users-panel__row">
       {user.avatar ? (
@@ -14,14 +16,14 @@ function UserRow({ user }) {
         {user.name}
         {user.self && <em className="users-panel__you">(tú)</em>}
       </span>
-      <span className="users-panel__status" title="En línea">
-        <StatusDot tone="success" />
+      <span className="users-panel__status" title={voicePresence ? undefined : 'En línea'}>
+        {voicePresence ? <VoicePresenceDot status={voicePresence} /> : <StatusDot tone="success" />}
       </span>
     </li>
   );
 }
 
-export function UsersPanel({ users }) {
+export function UsersPanel({ users, localVoicePresence }) {
   const connected = users.filter((user) => user.online);
 
   return (
@@ -34,7 +36,7 @@ export function UsersPanel({ users }) {
       ) : (
         <ul className="users-panel__list">
           {connected.map((u, i) => (
-            <UserRow key={`${u.name}-${i}`} user={u} />
+            <UserRow key={`${u.name}-${i}`} user={u} localVoicePresence={localVoicePresence} />
           ))}
         </ul>
       )}

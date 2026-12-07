@@ -1,18 +1,19 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useCallback } from 'react';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
-import { SAMPLE_RATE, createAudioContext, base64ToFloat32 } from '../utils/audio';
+import { SAMPLE_RATE, createAudioContext, base64ToFloat32, rms } from '../utils/audio';
+import { useSpeakingActivity } from './useSpeakingActivity';
 
 // Si la cola supera ~150 ms (ráfagas, micro-cortes) se descarta el atraso
 // y se retoma casi en vivo en vez de acumular delay.
 const MAX_LATENCY = 0.15;
 const START_OFFSET = 0.03;
 
-export function useAudioPlayback(gain) {
-  const [remoteSpeaking, setRemoteSpeaking] = useState(false);
+export function useAudioPlayback(gain, active) {
+  const { speakers, detect } = useSpeakingActivity(active);
+  const activityRef = useRef({ active, detect });
   const ctxRef = useRef(null);
   const gainNodeRef = useRef(null);
   const nextTimeRef = useRef(0);
-  const speakingTimerRef = useRef(null);
   const gainRef = useRef(gain);
 
   useEffect(() => {
@@ -25,15 +26,14 @@ export function useAudioPlayback(gain) {
     gainNodeRef.current = gainNode;
     nextTimeRef.current = ctx.currentTime;
 
-    const off = EventsOn('receive_audio', (b64) => {
+    const off = EventsOn('receive_audio', (b64, peerCode) => {
+      if (!activityRef.current.active) return;
       try {
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-
-        setRemoteSpeaking(true);
-        clearTimeout(speakingTimerRef.current);
-        speakingTimerRef.current = setTimeout(() => setRemoteSpeaking(false), 500);
-
         const samples = base64ToFloat32(b64);
+        if (!samples.length) return;
+        activityRef.current.detect(peerCode, rms(samples));
+        if (gainRef.current === 0) return;
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
         const buffer = ctx.createBuffer(1, samples.length, SAMPLE_RATE);
         buffer.copyToChannel(samples, 0);
 
@@ -54,10 +54,13 @@ export function useAudioPlayback(gain) {
 
     return () => {
       off();
-      clearTimeout(speakingTimerRef.current);
       ctx.close();
     };
   }, []);
+
+  useEffect(() => {
+    activityRef.current = { active, detect };
+  }, [active, detect]);
 
   // El volumen vive en su propio efecto: sin closures viejas
   useEffect(() => {
@@ -73,5 +76,5 @@ export function useAudioPlayback(gain) {
     nextTimeRef.current = ctx.currentTime; // no heredar atraso de una llamada anterior
   }, []);
 
-  return { remoteSpeaking, resume };
+  return { speakers, resume };
 }

@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Button, Input, StatusDot } from '../atoms';
+import { AnchoredPopover } from '../atoms/AnchoredPopover';
 import { StatItem } from '../molecules';
 import { STATUS } from '../../hooks/useP2P';
 
@@ -11,7 +12,6 @@ const STATUS_VIEW = {
 };
 
 export function StatusBar({ status, peers, server }) {
-  const [portOpen, setPortOpen] = useState(false);
   const view = STATUS_VIEW[status] ?? STATUS_VIEW[STATUS.IDLE];
   const isStarted = status !== STATUS.IDLE;
 
@@ -20,19 +20,10 @@ export function StatusBar({ status, peers, server }) {
   const [icono, setIcono] = useState('');
 
   // Sincronizar con el canal activo cuando se abre el popover
-  useEffect(() => {
-    if (portOpen && server?.channel) {
-      setNombre(server.channel.nombre ?? '');
-      setSubtitulo(server.channel.subtitulo ?? '');
-      setIcono(server.channel.icono ?? '');
-    }
-  }, [portOpen, server?.channel?.nombre, server?.channel?.subtitulo, server?.channel?.icono]);
-
-  const saveAndClose = async () => {
-    if (server?.onSaveChannel) {
-      await server.onSaveChannel(nombre, subtitulo, icono);
-    }
-    setPortOpen(false);
+  const resetIdentity = () => {
+    setNombre(server.channel?.nombre ?? '');
+    setSubtitulo(server.channel?.subtitulo ?? '');
+    setIcono(server.channel?.icono ?? '');
   };
 
   const startAndClose = async () => {
@@ -42,7 +33,6 @@ export function StatusBar({ status, peers, server }) {
     if (server?.onStart) {
       server.onStart();
     }
-    setPortOpen(false);
   };
 
   const pickImageIcon = async () => {
@@ -68,17 +58,13 @@ export function StatusBar({ status, peers, server }) {
               ▶ Iniciar Servidor
             </Button>
           )}
-          <div className="status-bar__port">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setPortOpen((o) => !o)}
-              title={isStarted ? 'Editar información del canal' : `Configurar servidor (puerto: ${server.port})`}
-            >
-              ⚙️ {isStarted ? <span style={{ fontSize: '0.8rem', marginLeft: '4px' }}>Editar</span> : ''}
-            </Button>
-            {portOpen && (
-              <div className="port-popover port-popover--wide">
+          {isStarted && server.onManage && (
+            <Button variant="secondary" size="sm" onClick={server.onManage}>⚙️ Editar</Button>
+          )}
+          {!isStarted && (
+            <AnchoredPopover label={`Configurar servidor (puerto: ${server.port})`} trigger="⚙️" className="port-popover" onOpen={resetIdentity}>
+              {(close) => (
+              <form className="port-popover__form" onSubmit={(event) => { event.preventDefault(); close(); startAndClose(); }}>
                 <div className="port-popover__row">
                   <Button
                     variant="secondary"
@@ -94,6 +80,7 @@ export function StatusBar({ status, peers, server }) {
                   {(!icono || !icono.startsWith('data:image')) && (
                     <Input
                       id="channel-icon"
+                      aria-label="Emoji del canal"
                       className="port-popover__icon"
                       value={icono}
                       onChange={(e) => setIcono(e.target.value)}
@@ -110,42 +97,35 @@ export function StatusBar({ status, peers, server }) {
                     value={server.port}
                     onChange={(e) => server.onPortChange(e.target.value)}
                     placeholder="8080"
-                    disabled={isStarted}
-                    title={isStarted ? 'Puerto fijado para la sesión activa' : undefined}
                   />
                 </div>
                 <div className="port-popover__row">
                   <Input
                     id="channel-name"
+                    aria-label="Nombre del canal"
                     value={nombre}
                     onChange={(e) => setNombre(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && (isStarted ? saveAndClose() : startAndClose())}
                     placeholder="Nombre del canal (ej: Lab de Redes)"
                   />
                 </div>
                 <div className="port-popover__row">
                   <Input
                     id="channel-subtitle"
+                    aria-label="Subtítulo del canal"
                     value={subtitulo}
                     onChange={(e) => setSubtitulo(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && (isStarted ? saveAndClose() : startAndClose())}
                     placeholder="Subtítulo (ej: chat del curso)"
                   />
                 </div>
                 <div className="port-popover__row port-popover__row--actions">
-                  {isStarted ? (
-                    <Button variant="success" size="sm" onClick={saveAndClose}>
-                      💾 Guardar cambios
-                    </Button>
-                  ) : (
-                    <Button variant="success" size="sm" onClick={startAndClose}>
-                      ▶ Iniciar con esta identidad
-                    </Button>
-                  )}
+                  <Button variant="success" size="sm" type="submit">
+                    ▶ Iniciar con esta identidad
+                  </Button>
                 </div>
-              </div>
-            )}
-          </div>
+              </form>
+              )}
+            </AnchoredPopover>
+          )}
         </div>
       )}
 

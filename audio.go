@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/pion/webrtc/v4"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type AudioPrefs struct {
@@ -33,20 +34,25 @@ func (a *App) GetAudioPrefs() AudioPrefs {
 func (a *App) SendAudio(audioB64 string) string {
 	a.mu.Lock()
 	currentUser := a.username
-	sessions := make([]*PeerSession, 0, len(a.peers))
-	for _, s := range a.peers {
-		sessions = append(sessions, s)
+	code := a.myCode
+	channel, space := a.voiceRoomCode, a.voiceSpace
+	if a.voiceRoomID == 0 || a.voiceRoomID != a.currentChannelID {
+		a.mu.Unlock()
+		return "Fuera de llamada"
 	}
+	channels := a.voiceMediaChannelsLocked(channel, space, "", false)
 	a.mu.Unlock()
 
-	if len(sessions) == 0 {
+	if len(channels) == 0 {
 		return "No peers"
 	}
 
 	pkt := Packet{
 		Type:   "audio",
 		Sender: currentUser,
+		Code:   code,
 		Audio:  audioB64,
+		Room:   channel, VoiceSpace: space,
 	}
 
 	data, err := json.Marshal(pkt)
@@ -54,18 +60,67 @@ func (a *App) SendAudio(audioB64 string) string {
 		return "Error"
 	}
 
-	str := string(data)
-	for _, s := range sessions {
-		// Preferir el canal de audio (no fiable, baja latencia); si no está
-		// disponible, caer al canal de chat como respaldo.
-		ch := s.dca
-		if ch == nil || ch.ReadyState() != webrtc.DataChannelStateOpen {
-			ch = s.dc
-		}
-		if ch != nil && ch.ReadyState() == webrtc.DataChannelStateOpen {
-			_ = ch.SendText(str)
-		}
+	for _, ch := range channels {
+		_ = ch.SendText(string(data))
 	}
 
 	return "OK"
+}
+
+func (a *App) receiveVoiceAudio(remoteID string, packet Packet) {
+	listening, channels := a.routeVoiceMedia(remoteID, &packet, false)
+	if listening {
+		runtime.EventsEmit(a.ctx, "receive_audio", packet.Audio, packet.Code)
+	}
+	if len(channels) == 0 {
+		return
+	}
+	data, err := json.Marshal(packet)
+	if err != nil {
+		return
+	}
+	raw := string(data)
+	for _, ch := range channels {
+		_ = ch.SendText(raw)
+	}
+}
+
+func (a *App) voiceMediaChannelsLocked(channel, space, sender string, video bool) []*webrtc.DataChannel {
+	var channels []*webrtc.DataChannel
+	for id, session := range a.peers {
+		if id == sender || (id != channel && !(a.isHost && a.myCode == channel && a.peerInSpaceLocked(id, channel, space))) {
+			continue
+		}
+		ch := session.dca
+		if video {
+			ch = session.dcv
+		} else if ch == nil || ch.ReadyState() != webrtc.DataChannelStateOpen {
+			ch = session.dc
+		}
+		if ch != nil && ch.ReadyState() == webrtc.DataChannelStateOpen {
+			channels = append(channels, ch)
+		}
+	}
+	return channels
+}
+
+func (a *App) routeVoiceMedia(remoteID string, packet *Packet, video bool) (bool, []*webrtc.DataChannel) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if packet.Room == "" && packet.VoiceSpace == "" {
+		packet.Room = remoteID
+		if a.isHost {
+			packet.Room = a.myCode
+		}
+	}
+	listening := a.voiceRoomID != 0 && a.voiceRoomID == a.currentChannelID &&
+		a.voiceRoomCode == packet.Room && a.voiceSpace == packet.VoiceSpace
+	if a.isHost && packet.Room == a.myCode {
+		if !a.peerInSpaceLocked(remoteID, packet.Room, packet.VoiceSpace) {
+			return false, nil
+		}
+		packet.Code = remoteID
+		return listening, a.voiceMediaChannelsLocked(packet.Room, packet.VoiceSpace, remoteID, video)
+	}
+	return listening && remoteID == packet.Room, nil
 }

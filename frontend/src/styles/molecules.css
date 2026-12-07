@@ -100,6 +100,7 @@
   color: hsl(var(--hue) 75% 76%);
 }
 .chat-message__body { min-width: 0; }
+.chat-message__entries { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 
 .chat-message__text {
   width: fit-content;

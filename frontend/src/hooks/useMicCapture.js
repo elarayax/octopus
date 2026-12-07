@@ -11,13 +11,14 @@ import {
 
 const WORKLET_URL = `${import.meta.env.BASE_URL}mic-processor.js`;
 
-export function useMicCapture({ gain, muted }) {
+export function useMicCapture({ gain, muted, onLevel }) {
   const meterRef = useRef(null);
   const streamRef = useRef(null);
   const ctxRef = useRef(null);
   const nodeRef = useRef(null);
   const gainRef = useRef(gain);
   const mutedRef = useRef(muted);
+  const onLevelRef = useRef(onLevel);
 
   useEffect(() => {
     gainRef.current = gain;
@@ -28,12 +29,18 @@ export function useMicCapture({ gain, muted }) {
     if (muted) updateMeter(meterRef.current, 0);
   }, [muted]);
 
+  useEffect(() => {
+    onLevelRef.current = onLevel;
+  }, [onLevel]);
+
   const handleChunk = useCallback((input) => {
     if (mutedRef.current) {
       updateMeter(meterRef.current, 0);
       return;
     }
-    updateMeter(meterRef.current, rms(input));
+    const level = rms(input);
+    updateMeter(meterRef.current, level);
+    onLevelRef.current?.(level * gainRef.current);
     const b64 = int16ToBase64(floatToInt16(input, gainRef.current));
     Promise.resolve(SendAudio(b64)).catch((err) => console.error('SendAudio:', err));
   }, []);

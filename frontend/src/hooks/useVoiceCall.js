@@ -1,11 +1,14 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useAudioPrefs } from './useAudioPrefs';
 import { useAudioDevices } from './useAudioDevices';
 import { useAudioPlayback } from './useAudioPlayback';
 import { useMicCapture } from './useMicCapture';
-import { SetVoicePresence } from '../../wailsjs/go/main/App';
+import { useSpeakingActivity } from './useSpeakingActivity';
+import { JoinVoiceSpace, SetVoicePresence } from '../../wailsjs/go/main/App';
 import voiceJoinSound from '../assets/sounds/voice-join.mp3';
 import voiceLeaveSound from '../assets/sounds/voice-leave.mp3';
+
+const AWAY_DELAY_MS = 5 * 60 * 1000;
 
 function playLocalSound(source) {
   try {
@@ -18,39 +21,72 @@ function playLocalSound(source) {
 export function useVoiceCall({ notify }) {
   const prefs = useAudioPrefs();
   const devices = useAudioDevices();
-  const playback = useAudioPlayback(prefs.playbackGain);
-
   const [active, setActive] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [roomId, setRoomId] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+  const [deafened, setDeafened] = useState(false);
+  const [away, setAway] = useState(false);
+  const muted = micMuted || deafened;
+  const playback = useAudioPlayback(active && !deafened ? prefs.playbackGain : 0, active);
+  const { speakers, detect } = useSpeakingActivity(active && !muted);
   const joiningRef = useRef(false);
-  const mic = useMicCapture({ gain: prefs.micGain, muted });
+  const mic = useMicCapture({ gain: prefs.micGain, muted: !active || muted, onLevel: (level) => detect('self', level) });
 
-  const join = useCallback(async () => {
-    if (joiningRef.current || active) return;
+  useEffect(() => {
+    if (!active || !muted) {
+      setAway(false);
+      return;
+    }
+    const timer = setTimeout(() => setAway(true), AWAY_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [active, muted]);
+
+  const join = useCallback(async (channel, space = '') => {
+    if (joiningRef.current || (active && roomId === space)) return;
     joiningRef.current = true;
+    setJoining(true);
     try {
-      await mic.start(devices.selectedId);
-      await playback.resume();
-      await SetVoicePresence(true);
+      if (!active) {
+        await mic.start(devices.selectedId);
+        await playback.resume();
+      }
+      await JoinVoiceSpace(channel, space);
       devices.refresh(); // tras el permiso aparecen los nombres de los micrófonos
-      setMuted(false);
+      if (!active) {
+        setMicMuted(false);
+        setDeafened(false);
+        playLocalSound(voiceJoinSound);
+      }
+      setRoomId(space);
       setActive(true);
-      playLocalSound(voiceJoinSound);
     } catch (err) {
-      notify(`Error activando micrófono: ${err.message}`, 'error');
+      if (!active) mic.stop();
+      notify(`No se pudo entrar a voz: ${err?.message ?? err}`, 'error');
     } finally {
       joiningRef.current = false;
+      setJoining(false);
     }
-  }, [active, mic, playback, devices, notify]);
+  }, [active, roomId, mic, playback, devices, notify]);
 
   const leave = useCallback(() => {
     mic.stop();
     SetVoicePresence(false).catch((err) => console.error('SetVoicePresence:', err));
     setActive(false);
+    setRoomId('');
     playLocalSound(voiceLeaveSound);
   }, [mic]);
 
-  const toggleMute = useCallback(() => setMuted((m) => !m), []);
+  const toggleMute = () => {
+    if (deafened) {
+      setDeafened(false);
+      setMicMuted(false);
+    } else {
+      setMicMuted((current) => !current);
+    }
+  };
+
+  const toggleDeafen = () => setDeafened((current) => !current);
 
   const changeDevice = useCallback(
     async (id) => {
@@ -67,8 +103,14 @@ export function useVoiceCall({ notify }) {
 
   return {
     active,
+    roomId,
+    joining,
     muted,
-    remoteSpeaking: playback.remoteSpeaking,
+    deafened,
+    automaticPresence: active && (deafened ? 'busy' : muted && away ? 'away' : null),
+    speaking: active && !muted && speakers.has('self'),
+    remoteSpeakers: playback.speakers,
+    remoteSpeaking: active && playback.speakers.size > 0,
     devices: devices.devices,
     selectedId: devices.selectedId,
     refreshDevices: devices.refresh,
@@ -81,5 +123,6 @@ export function useVoiceCall({ notify }) {
     join,
     leave,
     toggleMute,
+    toggleDeafen,
   };
 }

@@ -231,6 +231,7 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 			// Handshake: presentarse (nombre) y compartir el avatar propio
 			a.sendHello(dc)
 			a.sendVoiceRoster(remoteID, dc)
+			a.sendVoiceSpaces(remoteID)
 			a.sendAvatarTo(dc)
 			// Presentarle también los demás usuarios conocidos (topología
 			// estrella: los clientes no se hablan directo entre ellos)
@@ -252,9 +253,22 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		var pkt Packet
 		if err := json.Unmarshal(msg.Data, &pkt); err == nil {
+			if dc.Label() == "chat" && a.handleVoiceSpacePacket(remoteID, pkt) {
+				return
+			}
+			if pkt.Type == "audio" {
+				a.receiveVoiceAudio(remoteID, pkt)
+				return
+			}
+			if pkt.Type == "voice_join" || pkt.Type == "voice_leave" {
+				if isChat {
+					a.receiveVoicePresence(remoteID, pkt)
+				}
+				return
+			}
 			if dc.Label() == "video" || pkt.Type == "video" {
 				if dc.Label() == "video" && pkt.Type == "video" {
-					a.receiveVideo(remoteID, pkt, string(msg.Data))
+					a.receiveVideo(remoteID, pkt)
 				}
 				return
 			}
@@ -267,9 +281,6 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 					continue
 				}
 				ch := session.dc
-				if pkt.Type == "audio" && session.dca != nil && session.dca.ReadyState() == webrtc.DataChannelStateOpen {
-					ch = session.dca
-				}
 				if ch != nil && ch.ReadyState() == webrtc.DataChannelStateOpen {
 					_ = ch.SendText(string(msg.Data))
 				}
@@ -389,20 +400,19 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 	}
 
 	switch pkt.Type {
-	case "audio":
-		runtime.EventsEmit(a.ctx, "receive_audio", pkt.Audio)
-
 	case "voice_join":
 		if code != a.myCode {
 			a.mu.Lock()
 			previous, alreadyJoined := a.voicePeers[code]
 			pkt.Code = code
 			pkt.Status = normalizeVoiceAvailability(pkt.Status)
+			pkt.Muted = pkt.Muted || pkt.Deafened
 			a.voicePeers[code] = pkt
 			a.mu.Unlock()
 			if !alreadyJoined {
 				runtime.EventsEmit(a.ctx, "voice_peer_joined", code)
-			} else if previous.Status != pkt.Status || previous.Room != pkt.Room {
+			} else if previous.Status != pkt.Status || previous.Room != pkt.Room || previous.VoiceSpace != pkt.VoiceSpace ||
+				previous.Muted != pkt.Muted || previous.Deafened != pkt.Deafened {
 				runtime.EventsEmit(a.ctx, "voice_peer_updated", code)
 			}
 		}
@@ -411,7 +421,7 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 		if code != a.myCode {
 			a.mu.Lock()
 			member, wasJoined := a.voicePeers[code]
-			wasJoined = wasJoined && (member.Room == "" || pkt.Room == "" || member.Room == pkt.Room)
+			wasJoined = wasJoined && member.VoiceSpace == pkt.VoiceSpace && (member.Room == "" || pkt.Room == "" || member.Room == pkt.Room)
 			if wasJoined {
 				delete(a.voicePeers, code)
 			}
@@ -736,13 +746,15 @@ func (a *App) SetVoicePresence(joined bool) {
 	a.mu.Lock()
 	room := a.voiceRoomCode
 	typeName := "voice_leave"
-	a.voiceRoomID, a.voiceRoomCode = 0, ""
 	if joined {
-		a.voiceRoomID, a.voiceRoomCode = a.currentChannelID, a.currentChannelCodeLocked()
+		a.setVoiceSpaceLocked(a.currentChannelCodeLocked(), "")
 		room = a.voiceRoomCode
 		typeName = "voice_join"
 	}
 	packet := a.voiceAnnouncementLocked(typeName, room)
+	if !joined {
+		a.voiceRoomID, a.voiceRoomCode, a.voiceSpace = 0, "", ""
+	}
 	channels := a.voiceAnnouncementChannelsLocked(room)
 	a.mu.Unlock()
 	for _, ch := range channels {
@@ -750,9 +762,10 @@ func (a *App) SetVoicePresence(joined bool) {
 	}
 }
 
-func (a *App) SetVoiceAvailability(status string) {
+func (a *App) SetVoiceAvailability(status string, muted, deafened bool) {
 	a.mu.Lock()
 	a.voiceAvailability = normalizeVoiceAvailability(status)
+	a.voiceMuted, a.voiceDeafened = muted || deafened, deafened
 	if a.voiceRoomID == 0 || a.voiceRoomID != a.currentChannelID {
 		a.mu.Unlock()
 		return
@@ -775,13 +788,17 @@ func normalizeVoiceAvailability(status string) string {
 }
 
 func (a *App) voiceAnnouncementLocked(kind, room string) Packet {
-	return Packet{Type: kind, Sender: a.username, Code: a.myCode, Room: room, Status: a.voiceAvailability}
+	return Packet{
+		Type: kind, Sender: a.username, Code: a.myCode, Room: room, Status: a.voiceAvailability,
+		VoiceSpace: a.voiceSpace,
+		Muted:      a.voiceMuted, Deafened: a.voiceDeafened,
+	}
 }
 
 func (a *App) voiceAnnouncementChannelsLocked(room string) []*webrtc.DataChannel {
 	channels := make([]*webrtc.DataChannel, 0, len(a.peers))
 	for id, s := range a.peers {
-		if id == room || (a.isHost && room == a.myCode) {
+		if id == room || (a.isHost && room == a.myCode && a.voiceSpaceVisibleLocked(room, a.voiceSpace, id)) {
 			channels = append(channels, s.dc)
 		}
 	}
@@ -797,12 +814,12 @@ func (a *App) sendVoiceRoster(remoteID string, ch *webrtc.DataChannel) {
 	a.mu.Lock()
 	var roster []Packet
 	if a.voiceRoomID != 0 && a.voiceRoomID == a.currentChannelID &&
-		(remoteID == a.voiceRoomCode || (a.isHost && a.voiceRoomCode == a.myCode)) {
+		(remoteID == a.voiceRoomCode || (a.isHost && a.voiceRoomCode == a.myCode && a.voiceSpaceVisibleLocked(a.myCode, a.voiceSpace, remoteID))) {
 		roster = append(roster, a.voiceAnnouncementLocked("voice_join", a.voiceRoomCode))
 	}
 	if a.isHost {
 		for code, member := range a.voicePeers {
-			if a.peerInVoiceLocked(code, a.myCode) {
+			if a.peerInVoiceLocked(code, a.myCode) && a.voiceSpaceVisibleLocked(a.myCode, member.VoiceSpace, remoteID) {
 				roster = append(roster, member)
 			}
 		}

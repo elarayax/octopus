@@ -1,13 +1,13 @@
 export namespace main {
-
+	
 	export class AudioPrefs {
 	    micGain: number;
 	    playbackGain: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new AudioPrefs(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.micGain = source["micGain"];
@@ -20,11 +20,11 @@ export namespace main {
 	    subtitulo: string;
 	    icono: string;
 	    ultimaVez: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new CanalEntry(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.codigo = source["codigo"];
@@ -38,11 +38,11 @@ export namespace main {
 	    nombre: string;
 	    subtitulo: string;
 	    icono: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ChannelInfo(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.nombre = source["nombre"];
@@ -55,11 +55,11 @@ export namespace main {
 	    userLeft?: string;
 	    peerConnected?: string;
 	    localVoiceActivated?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SoundSelections(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.userJoined = source["userJoined"];
@@ -72,18 +72,18 @@ export namespace main {
 	    version: number;
 	    sounds: SoundSelections;
 	    users: Record<string, SoundSelections>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ChannelSoundConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.version = source["version"];
 	        this.sounds = this.convertValues(source["sounds"], SoundSelections);
 	        this.users = this.convertValues(source["users"], SoundSelections, true);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -108,11 +108,11 @@ export namespace main {
 	    kind: string;
 	    image?: string;
 	    time?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Message(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.sender = source["sender"];
@@ -126,11 +126,11 @@ export namespace main {
 	    themeName: string;
 	    sidebarPosition: string;
 	    panels: Record<string, boolean>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ModLayout(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.themeName = source["themeName"];
@@ -142,11 +142,11 @@ export namespace main {
 	    filename: string;
 	    mimeType: string;
 	    data: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ModSoundAsset(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.filename = source["filename"];
@@ -157,18 +157,18 @@ export namespace main {
 	export class NodeInfo {
 	    code: string;
 	    multiAddr: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new NodeInfo(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.code = source["code"];
 	        this.multiAddr = source["multiAddr"];
 	    }
 	}
-
+	
 	export class UserEntry {
 	    name: string;
 	    online: boolean;
@@ -176,11 +176,14 @@ export namespace main {
 	    self: boolean;
 	    code?: string;
 	    voiceStatus?: string;
-
+	    voiceMuted?: boolean;
+	    voiceDeafened?: boolean;
+	    voiceSpace?: string;
+	
 	    static createFrom(source: any = {}) {
 	        return new UserEntry(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -189,6 +192,33 @@ export namespace main {
 	        this.self = source["self"];
 	        this.code = source["code"];
 	        this.voiceStatus = source["voiceStatus"];
+	        this.voiceMuted = source["voiceMuted"];
+	        this.voiceDeafened = source["voiceDeafened"];
+	        this.voiceSpace = source["voiceSpace"];
+	    }
+	}
+	export class VoiceSpace {
+	    id: string;
+	    name: string;
+	    icon: string;
+	    limit: number;
+	    access: string;
+	    users?: string[];
+	    locked?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new VoiceSpace(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.icon = source["icon"];
+	        this.limit = source["limit"];
+	        this.access = source["access"];
+	        this.users = source["users"];
+	        this.locked = source["locked"];
 	    }
 	}
 

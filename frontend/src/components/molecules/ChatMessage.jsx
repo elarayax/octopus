@@ -4,7 +4,7 @@ function hueFrom(name = '') {
   return h;
 }
 
-export function ChatMessage({ sender, text, avatar, image }) {
+export function ChatMessage({ sender, avatar, messages }) {
   const name = sender || '?';
   return (
     <div className="chat-message" style={{ '--hue': hueFrom(name) }}>
@@ -17,11 +17,13 @@ export function ChatMessage({ sender, text, avatar, image }) {
       )}
       <div className="chat-message__body">
         <strong className="chat-message__sender">{name}</strong>
-        {image ? (
-          <img className="chat-message__image" src={image} alt={`Imagen enviada por ${name}`} />
-        ) : (
-          <div className="chat-message__text">{text}</div>
-        )}
+        <div className="chat-message__entries">
+          {messages.map(({ id, text, image }, index) => image ? (
+            <img key={id ?? index} className="chat-message__image" src={image} alt={`Imagen enviada por ${name}`} />
+          ) : (
+            <div key={id ?? index} className="chat-message__text">{text}</div>
+          ))}
+        </div>
       </div>
     </div>
   );

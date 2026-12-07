@@ -2,6 +2,10 @@ import { useId, useState } from 'react';
 import { Button } from '../atoms';
 import { DeviceSelect, LevelMeter, SliderRow } from '../molecules';
 
+export const microphoneIcon = 'M9 8V5a3 3 0 0 1 6 0v6a3 3 0 0 1-4 2.8M5 10v1a7 7 0 0 0 14 0v-1M12 18v4';
+export const headphonesIcon = 'M3 14v-2a9 9 0 0 1 18 0v2M3 14h4v6H5a2 2 0 0 1-2-2Zm18 0h-4v6h2a2 2 0 0 0 2-2Z';
+export const audioOffStroke = 'M3 3l18 18';
+
 const presenceLabels = {
   available: 'Disponible',
   away: 'Ausente',
@@ -33,7 +37,7 @@ function VoiceControl({ label, icon, onClick, pressed, ...props }) {
   );
 }
 
-function DisconnectButton({ onClick }) {
+function DisconnectButton({ onClick, disabled }) {
   return (
     <Button
       variant="danger"
@@ -42,6 +46,7 @@ function DisconnectButton({ onClick }) {
       aria-label="Desconectarse de voz"
       title="Desconectarse de voz"
       onClick={onClick}
+      disabled={disabled}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path d="M3 12a15 15 0 0 1 18 0v4h-4l-2-3a12 12 0 0 0-6 0l-2 3H3z" />
@@ -55,9 +60,15 @@ export function VoiceCallControls({ call, video, screen, audioControl }) {
     <>
       <VoiceControl
         label={call.muted ? 'Activar micrófono' : 'Silenciar micrófono'}
-        icon={`M9 8V5a3 3 0 0 1 6 0v6a3 3 0 0 1-4 2.8M5 10v1a7 7 0 0 0 14 0v-1M12 18v4${call.muted ? 'M3 3l18 18' : ''}`}
+        icon={microphoneIcon + (call.muted ? audioOffStroke : '')}
         pressed={call.muted}
         onClick={call.toggleMute}
+      />
+      <VoiceControl
+        label={call.deafened ? 'Reactivar audio del canal' : 'Ensordecer'}
+        icon={headphonesIcon + (call.deafened ? audioOffStroke : '')}
+        pressed={call.deafened}
+        onClick={call.toggleDeafen}
       />
       <VoiceControl
         label={video.on || video.starting ? 'Apagar cámara' : 'Activar cámara'}
@@ -72,12 +83,12 @@ export function VoiceCallControls({ call, video, screen, audioControl }) {
         onClick={screen.toggle}
       />
       {audioControl}
-      <DisconnectButton onClick={call.leave} />
+      <DisconnectButton onClick={call.leave} disabled={call.joining} />
     </>
   );
 }
 
-export function VoiceDock({ call, video, screen, presence, onPresenceChange }) {
+export function VoiceDock({ call, room, video, screen, presence, onPresenceChange }) {
   const [audioOpen, setAudioOpen] = useState(false);
   const audioSettingsId = useId();
   const audioControl = (
@@ -117,7 +128,7 @@ export function VoiceDock({ call, video, screen, presence, onPresenceChange }) {
       </div>
       <div className="voice-dock__connection" data-active={call.active}>
         <strong>{call.active ? 'Voz conectada' : 'Voz desconectada'}</strong>
-        <span>{call.active ? 'Sala general' : 'Únete a un canal'}</span>
+        <span>{call.active ? room.name : 'Únete a un canal'}</span>
       </div>
       <div className="voice-dock__presence">
         <VoicePresenceDot status={presence} />
@@ -131,7 +142,7 @@ export function VoiceDock({ call, video, screen, presence, onPresenceChange }) {
         ) : (
           <>
             {audioControl}
-            <Button variant="success" size="sm" className="voice-dock__action" onClick={call.join}>
+            <Button variant="success" size="sm" className="voice-dock__action" disabled={call.joining || room.count >= room.limit} onClick={call.join}>
               Unirse
             </Button>
           </>

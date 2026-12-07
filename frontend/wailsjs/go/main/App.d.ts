@@ -28,6 +28,10 @@ export function GetUsername():Promise<string>;
 
 export function GetUsers():Promise<Array<main.UserEntry>>;
 
+export function GetVoiceSpaces():Promise<Array<main.VoiceSpace>>;
+
+export function JoinVoiceSpace(arg1:string,arg2:string):Promise<void>;
+
 export function LeaveChannel(arg1:string):Promise<void>;
 
 export function LoadCustomCSS():Promise<string>;
@@ -58,10 +62,12 @@ export function SetChannelInfo(arg1:string,arg2:string,arg3:string):Promise<main
 
 export function SetUsername(arg1:string):Promise<string>;
 
-export function SetVoiceAvailability(arg1:string):Promise<void>;
+export function SetVoiceAvailability(arg1:string,arg2:boolean,arg3:boolean):Promise<void>;
 
 export function SetVoicePresence(arg1:boolean):Promise<void>;
 
 export function StartServer(arg1:string):Promise<string>;
 
 export function SwitchToCanal(arg1:string):Promise<string>;
+
+export function UpdateVoiceSpaces(arg1:string,arg2:Array<main.VoiceSpace>):Promise<void>;

@@ -154,6 +154,7 @@
   flex-wrap: wrap;
   gap: 8px 16px;
   min-width: 0;
+  overflow-wrap: anywhere;
   padding: 7px 16px;
   border-bottom: 1px solid var(--color-border);
 }
@@ -203,13 +204,21 @@
   margin-top: auto;
 }
 
+.channel-settings-footer {
+  flex: none;
+  margin-top: auto;
+  white-space: normal;
+}
+
+.main-layout__context:has(.channel-settings-footer) { row-gap: var(--space-2); }
+
 .channel-leave-dialog {
   margin: auto;
   color: var(--color-text);
   text-align: center;
 }
 
-.channel-leave-dialog::backdrop { background: rgba(8, 8, 14, 0.65); }
+.channel-leave-dialog::backdrop { background: var(--color-backdrop); }
 .channel-leave-dialog h2 { margin: 0 0 16px; font-size: 1rem; }
 .channel-leave-dialog__actions { display: flex; justify-content: center; gap: 8px; }
 
@@ -288,13 +297,23 @@
   overflow: auto;
 }
 
-.main-layout__chat-title {
-  margin: 0;
-  padding: 5px 16px;
+.main-layout__chat-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex: none;
+  padding: var(--space-1) var(--space-4);
   background: var(--color-surface-deep);
   border-block: 1px solid var(--color-border);
+}
+
+.main-layout__chat-title {
+  margin: 0;
   font-size: 0.85rem;
 }
+
+.channel-leave--compact { display: none; }
 
 .main-layout__chat .chat-history {
   min-height: 120px;
@@ -306,6 +325,7 @@
 .main-layout__chat .chat-input {
   display: flex;
   align-items: center;
+  flex: none;
   gap: 8px;
   margin: 6px 12px 10px;
   padding: 4px 8px;
@@ -314,7 +334,10 @@
   background: var(--color-surface);
 }
 
-.main-layout__chat .chat-input:focus-within { border-color: var(--color-info); }
+.main-layout__chat .chat-input:focus-within {
+  border-color: var(--color-info);
+  box-shadow: 0 0 0 1px var(--color-info);
+}
 
 .main-layout__chat .chat-input .input {
   flex: 1;
@@ -363,8 +386,13 @@
 }
 
 @media (max-width: 850px) {
-  .main-layout { --context-column-width: 0px; }
-  .main-layout__context { display: none; }
+  .main-layout:not([data-section='direct']) { --context-column-width: 0px; }
+  .main-layout__context:not(.direct-shared) { display: none; }
+  .main-layout[data-show-voice-list='true'] { --context-column-width: 144px; }
+  .main-layout[data-show-voice-list='true'] .main-layout__context:not([hidden]) { display: flex; }
+  .main-layout[data-show-voice-list='true'] .channel-leave--compact { display: none; }
+  .main-layout[data-section='direct'] { --context-column-width: 138px; }
+  .channel-leave--compact { display: inline-flex; color: var(--color-danger); }
 }
 
 @media (max-width: 760px) {
@@ -408,7 +436,6 @@
   .rail-brand,
   .rail-button--help { margin: 0; }
   .main-layout__sidebar-content { max-height: 180px; }
-  .main-layout__header .port-popover { right: 0; left: auto; transform: none; max-width: 75vw; }
 }
 
 @media (prefers-reduced-motion: reduce) {

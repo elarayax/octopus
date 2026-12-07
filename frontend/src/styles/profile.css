@@ -1,0 +1,116 @@
+.main-layout[data-section='profile'] { --context-column-width: 0px; }
+
+.profile-sidebar,
+.profile-card { display: grid; gap: 10px; min-width: 0; }
+.profile-heading,
+.profile-summary { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.profile-sidebar .profile-heading { justify-content: space-between; }
+.profile-heading h2 { margin: 0; }
+.profile-tag {
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-voice-active);
+  color: var(--color-info-soft);
+  font: 0.68rem var(--font-mono);
+}
+.profile-sidebar .profile-summary {
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-voice-active);
+}
+.profile-summary > div { display: grid; min-width: 0; gap: 3px; }
+.profile-summary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-summary small { color: var(--color-text-muted); font: 0.72rem var(--font-mono); }
+.profile-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--color-success);
+  color: var(--color-surface-deep);
+  font-weight: 700;
+}
+.profile-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  clip-path: circle(50%);
+}
+.profile-avatar .voice-presence-dot {
+  position: absolute;
+  inset: auto -1px -1px auto;
+  width: 13px;
+  height: 13px;
+  border-color: var(--color-surface-deep);
+}
+.profile-group > summary { gap: 8px; border-bottom: 1px solid transparent; }
+.profile-group__icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--color-info);
+}
+.profile-group__icon--friends { color: var(--color-success); }
+.profile-group[open] > summary { border-bottom-color: var(--color-border); }
+.profile-group .btn { display: flex; justify-content: space-between; width: 100%; color: var(--color-info-soft); }
+.profile-contacts { display: grid; gap: 6px; list-style: none; margin: 0; }
+.profile-contacts li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.profile-contacts li > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-contacts .friends-identity__avatar { width: 24px; height: 24px; font-size: 0.7rem; }
+
+.profile-card {
+  width: min(100%, 520px);
+  gap: 16px;
+  padding: clamp(12px, 2vw, 22px);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+.profile-card .profile-avatar { width: 56px; height: 56px; font-size: 1.2rem; }
+.profile-avatar-button {
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.profile-avatar-button svg {
+  position: absolute;
+  inset: -2px -2px auto auto;
+  width: 20px;
+  height: 20px;
+  padding: 4px;
+  border-radius: 50%;
+  color: var(--color-text);
+  background: var(--color-secondary);
+}
+.profile-avatar-button:hover svg { background: var(--color-primary); }
+.profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 10px; }
+.profile-fields label { display: grid; gap: 4px; min-width: 0; }
+.profile-fields .input { width: 100%; min-width: 0; background: var(--color-neutral); }
+.profile-fields .input[readonly] { color: var(--color-text-muted); }
+.profile-presence { min-width: 0; margin: 0; padding: 0; border: 0; }
+.profile-presence legend { margin-bottom: 5px; padding: 0; }
+.profile-presence > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.profile-presence .btn { flex: 1 1 auto; white-space: normal; }
+.profile-presence .btn[aria-pressed='true'] {
+  border-color: var(--color-info);
+  color: var(--color-info-soft);
+  background: var(--color-surface-voice-active);
+}
+.profile-save { justify-self: end; }

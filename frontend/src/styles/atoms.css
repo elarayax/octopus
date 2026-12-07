@@ -9,7 +9,7 @@
   transition: filter 0.15s ease, transform 0.05s ease;
 }
 .btn:hover:not(:disabled) { filter: brightness(1.12); border-color: transparent; }
-.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:active:not(:disabled) { filter: brightness(0.94); }
 .btn--md { padding: 8px 16px; }
 .btn--sm { padding: 5px 10px; font-size: 0.82rem; border-radius: var(--radius-sm); }
 
@@ -35,11 +35,7 @@
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .input::placeholder { color: var(--color-text-faint); }
-.input:focus-visible {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgba(109, 93, 240, 0.25);
-}
+.input:focus-visible { border-color: var(--color-info); }
 
 /* ---------- Label ---------- */
 .label {
@@ -64,10 +60,45 @@
   min-width: 0;
   cursor: pointer;
 }
-.select:focus-visible {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgba(109, 93, 240, 0.25);
+.select:focus-visible { border-color: var(--color-info); }
+
+.anchored-popover {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: max-content;
+  min-width: 156px;
+  max-width: calc(100vw - 16px);
+  margin: 0;
+  padding: var(--space-2);
+  overflow: auto;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-card);
+  color: var(--color-text);
+  box-shadow: var(--shadow-floating);
+}
+
+.anchored-popover:popover-open {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.anchored-popover__trigger {
+  flex: none;
+  min-width: var(--control-size);
+  min-height: var(--control-size);
+  padding: 0 var(--space-2);
+}
+
+.anchored-popover > .btn {
+  min-height: var(--control-size);
+  border-color: transparent;
+  text-align: start;
+}
+
+.anchored-popover > .anchored-popover__destructive {
+  border-top-color: var(--color-border-strong);
+  color: var(--color-danger);
 }
 
 /* ---------- Slider (riel relleno + thumb circular) ---------- */
@@ -137,7 +168,8 @@
   position: fixed;
   right: var(--space-5);
   bottom: var(--space-5);
-  max-width: 360px;
+  max-width: min(360px, calc(100vw - 2 * var(--space-5)));
+  overflow-wrap: anywhere;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-lg);
   background-color: var(--color-surface-card);

@@ -69,6 +69,9 @@
   --radius-md: 10px;
   --radius-lg: 12px;
   --radius-xl: 16px;
+  --control-size: 32px;
+  --shadow-floating: 0 12px 36px rgb(0 0 0 / 45%);
+  --color-backdrop: rgb(8 8 14 / 65%);
 
   /* Espaciado */
   --space-1: 4px;

@@ -9,6 +9,16 @@ export function ChatHistory({ messages, avatars = {} }) {
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [messages]);
 
+  const groups = [];
+  messages.forEach((message, index) => {
+    const previous = groups.at(-1);
+    if (previous && previous.sender === message.sender) {
+      previous.messages.push(message);
+    } else {
+      groups.push({ sender: message.sender, messages: [message], key: message.id ?? index });
+    }
+  });
+
   return (
     <div className="chat-history">
       {messages.length === 0 ? (
@@ -16,13 +26,12 @@ export function ChatHistory({ messages, avatars = {} }) {
           No hay mensajes aún. ¡Inicia el servidor y conéctate con tus amigos!
         </div>
       ) : (
-        messages.map((m, i) => (
+        groups.map(({ sender, messages: groupMessages, key }) => (
           <ChatMessage
-            key={m.id ?? i}
-            sender={m.sender}
-            text={m.text}
-            avatar={avatars[m.sender]}
-            image={m.image}
+            key={key}
+            sender={sender}
+            avatar={avatars[sender]}
+            messages={groupMessages}
           />
         ))
       )}

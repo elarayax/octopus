@@ -54,6 +54,14 @@ export function GetUsers() {
   return window['go']['main']['App']['GetUsers']();
 }
 
+export function GetVoiceSpaces() {
+  return window['go']['main']['App']['GetVoiceSpaces']();
+}
+
+export function JoinVoiceSpace(arg1, arg2) {
+  return window['go']['main']['App']['JoinVoiceSpace'](arg1, arg2);
+}
+
 export function LeaveChannel(arg1) {
   return window['go']['main']['App']['LeaveChannel'](arg1);
 }
@@ -114,8 +122,8 @@ export function SetUsername(arg1) {
   return window['go']['main']['App']['SetUsername'](arg1);
 }
 
-export function SetVoiceAvailability(arg1) {
-  return window['go']['main']['App']['SetVoiceAvailability'](arg1);
+export function SetVoiceAvailability(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetVoiceAvailability'](arg1, arg2, arg3);
 }
 
 export function SetVoicePresence(arg1) {
@@ -128,4 +136,8 @@ export function StartServer(arg1) {
 
 export function SwitchToCanal(arg1) {
   return window['go']['main']['App']['SwitchToCanal'](arg1);
+}
+
+export function UpdateVoiceSpaces(arg1, arg2) {
+  return window['go']['main']['App']['UpdateVoiceSpaces'](arg1, arg2);
 }

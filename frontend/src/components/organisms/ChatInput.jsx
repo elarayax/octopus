@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Button, Input } from '../atoms';
 
-export function ChatInput({ onSend, onSendImage }) {
+export function ChatInput({ onSend, onSendImage, disabled = false, placeholder = 'Escribe un mensaje en #chat…' }) {
   const [text, setText] = useState('');
 
   const submit = async (event) => {
     event.preventDefault();
-    if (!text.trim()) return;
+    if (disabled || !text.trim()) return;
     const current = text;
     setText('');
     await onSend(current);
@@ -19,6 +19,7 @@ export function ChatInput({ onSend, onSendImage }) {
         size="sm"
         className="chat-input__attach"
         onClick={onSendImage}
+        disabled={disabled}
         aria-label="Adjuntar imagen"
         title="Enviar imagen (PNG, JPG, GIF, WebP)"
       >
@@ -29,10 +30,11 @@ export function ChatInput({ onSend, onSendImage }) {
       <Input
         value={text}
         onChange={(event) => setText(event.target.value)}
-        aria-label="Escribe un mensaje en #chat"
-        placeholder="Escribe un mensaje en #chat…"
+        aria-label={placeholder}
+        placeholder={placeholder}
+        disabled={disabled}
       />
-      <Button type="submit" variant="secondary" size="sm" className="chat-input__send">Enviar</Button>
+      <Button type="submit" variant="secondary" size="sm" className="chat-input__send" disabled={disabled}>Enviar</Button>
     </form>
   );
 }

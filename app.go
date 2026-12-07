@@ -25,20 +25,23 @@ type Message struct {
 }
 
 type Packet struct {
-	Type    string `json:"type"` // text/audio/hello/avatar/bye/image/history/roster/channel/voice_join/voice_leave
-	Sender  string `json:"sender"`
-	Text    string `json:"text,omitempty"`
-	Audio   string `json:"audio,omitempty"` // base64 encoded PCM chunk
-	Video   string `json:"video,omitempty"`
-	Kind    string `json:"kind,omitempty"`
-	Room    string `json:"room,omitempty"`
-	Status  string `json:"status,omitempty"`
-	Code    string `json:"code,omitempty"`    // código fijo del equipo emisor
-	Avatar  string `json:"avatar,omitempty"`  // base64 del WebP (estático o animado)
-	Image   string `json:"image,omitempty"`   // base64 del WebP de chat
-	History string `json:"history,omitempty"` // JSON con mensajes para sincronizar
-	Online  bool   `json:"online,omitempty"`  // roster: si el miembro está activo
-	Channel string `json:"channel,omitempty"` // JSON con ChannelInfo (solo el host)
+	Type       string `json:"type"` // text/audio/hello/avatar/bye/image/history/roster/channel/voice_join/voice_leave
+	Sender     string `json:"sender"`
+	Text       string `json:"text,omitempty"`
+	Audio      string `json:"audio,omitempty"` // base64 encoded PCM chunk
+	Video      string `json:"video,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Room       string `json:"room,omitempty"`
+	VoiceSpace string `json:"voiceSpace,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Muted      bool   `json:"muted,omitempty"`
+	Deafened   bool   `json:"deafened,omitempty"`
+	Code       string `json:"code,omitempty"`    // código fijo del equipo emisor
+	Avatar     string `json:"avatar,omitempty"`  // base64 del WebP (estático o animado)
+	Image      string `json:"image,omitempty"`   // base64 del WebP de chat
+	History    string `json:"history,omitempty"` // JSON con mensajes para sincronizar
+	Online     bool   `json:"online,omitempty"`  // roster: si el miembro está activo
+	Channel    string `json:"channel,omitempty"` // JSON con ChannelInfo (solo el host)
 }
 
 // ChannelInfo es la identidad del canal que muestra el header
@@ -50,12 +53,15 @@ type ChannelInfo struct {
 
 // UserEntry es una fila de la lista de usuarios para la UI
 type UserEntry struct {
-	Name        string `json:"name"`
-	Online      bool   `json:"online"`
-	Avatar      string `json:"avatar"`
-	Self        bool   `json:"self"`
-	Code        string `json:"code,omitempty"`
-	VoiceStatus string `json:"voiceStatus,omitempty"`
+	Name          string `json:"name"`
+	Online        bool   `json:"online"`
+	Avatar        string `json:"avatar"`
+	Self          bool   `json:"self"`
+	Code          string `json:"code,omitempty"`
+	VoiceStatus   string `json:"voiceStatus,omitempty"`
+	VoiceMuted    bool   `json:"voiceMuted,omitempty"`
+	VoiceDeafened bool   `json:"voiceDeafened,omitempty"`
+	VoiceSpace    string `json:"voiceSpace,omitempty"`
 }
 
 type NodeInfo struct {
@@ -75,7 +81,14 @@ type App struct {
 	voicePeers        map[string]Packet // anuncios de entrada y disponibilidad en voz
 	voiceRoomID       int
 	voiceRoomCode     string
+	voiceSpace        string
+	voiceCatalogs     map[string][]VoiceSpace
+	voiceJoinReply    chan string
+	voiceJoinToken    string
+	voiceReservations map[string]voiceReservation
 	voiceAvailability string
+	voiceMuted        bool
+	voiceDeafened     bool
 	currentChannelID  int // canal activo (mensajes e identidad visibles)
 	stopPoll          chan struct{}
 	db                *sql.DB
@@ -288,10 +301,10 @@ func (a *App) GetUsers() []UserEntry {
 		online[k] = v
 	}
 	room := a.currentChannelCodeLocked()
-	voiceStatus := make(map[string]string, len(a.voicePeers))
+	voiceMembers := make(map[string]Packet, len(a.voicePeers))
 	for code, member := range a.voicePeers {
 		if member.Room == "" || member.Room == room {
-			voiceStatus[code] = normalizeVoiceAvailability(member.Status)
+			voiceMembers[code] = member
 		}
 	}
 	a.mu.Unlock()
@@ -307,7 +320,11 @@ func (a *App) GetUsers() []UserEntry {
 		if m.Avatar != "" {
 			avatar = "data:image/webp;base64," + m.Avatar
 		}
-		entry := UserEntry{Name: m.Nombre, Online: online[m.Codigo], Avatar: avatar, Code: m.Codigo, VoiceStatus: voiceStatus[m.Codigo]}
+		voice := voiceMembers[m.Codigo]
+		entry := UserEntry{
+			Name: m.Nombre, Online: online[m.Codigo], Avatar: avatar, Code: m.Codigo,
+			VoiceStatus: voice.Status, VoiceMuted: voice.Muted, VoiceDeafened: voice.Deafened, VoiceSpace: voice.VoiceSpace,
+		}
 		if entry.Online {
 			activos = append(activos, entry)
 		} else {

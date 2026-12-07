@@ -5,3 +5,7 @@
 @import './molecules.css';
 @import './organisms.css';
 @import './templates.css';
+@import './friends.css';
+@import './direct-messages.css';
+@import './profile.css';
+@import './channel-admin.css';

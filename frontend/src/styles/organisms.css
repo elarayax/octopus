@@ -500,8 +500,8 @@
 .main-layout__chat .voice-panel {
   display: flex;
   flex-direction: column;
-  flex: 0 0 auto;
-  min-height: clamp(160px, 24vh, 240px);
+  flex: 0 0 var(--voice-panel-height, 34%);
+  min-height: 0;
   padding: 8px 16px;
   border: 0;
   border-radius: 0;
@@ -513,9 +513,17 @@
 }
 
 .voice-info__title { color: var(--color-text); font-size: 0.9rem; }
+.voice-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+}
+.voice-info__icon { color: var(--color-success); }
 .voice-stage {
   display: flex;
   flex: 1;
+  min-height: 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -523,12 +531,39 @@
   padding-block: 8px;
 }
 
+.voice-stage__content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%;
+  min-height: 0;
+}
+
+.voice-stage__content[data-has-media='true'] {
+  container-type: size;
+  flex: 1 1 0;
+}
+
+.voice-stage__content[data-split-media='true'] {
+  --voice-participants-width: clamp(52px, 12%, 128px);
+  grid-template-columns: var(--voice-participants-width) minmax(0, 1fr) var(--voice-participants-width);
+  column-gap: 8px;
+}
+
+.voice-stage__content > :is(.voice-stage__participants, .voice-media) {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+
+.voice-stage > .voice-actions { flex: none; max-width: 100%; }
 .voice-stage .btn--md { padding: 6px 12px; }
 
-.voice-stage > p {
+.voice-stage__content > p {
   margin: 0;
   color: var(--color-text-muted);
   font-size: 0.85rem;
+  text-align: center;
 }
 
 .voice-stage__participants {
@@ -537,23 +572,56 @@
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 12px 20px;
-  width: 100%;
-  max-height: clamp(120px, 38vh, 360px);
-  overflow: auto;
-  padding: var(--space-1);
+  padding: 4px 0;
+}
+
+.voice-stage__content[data-split-media='true'] .voice-stage__participants {
+  flex-flow: column nowrap;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 6px;
 }
 
 .voice-stage__participant {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 5px;
-  min-width: 52px;
+  width: min(88px, 100%);
   max-width: 100%;
   font-size: 0.85rem;
 }
 
+.voice-stage__content[data-split-media='true'] .voice-stage__participants .voice-stage__participant {
+  width: 100%;
+  gap: 4px;
+  padding: 2px;
+  font-size: 0.68rem;
+}
+
+.voice-stage__content[data-split-media='true'] .voice-stage__participants .voice-stage__avatar {
+  width: 42px;
+  height: 42px;
+  font-size: 0.92rem;
+}
+
+.voice-stage__content[data-split-media='true'] .voice-stage__participants .voice-presence-dot {
+  width: 10px;
+  height: 10px;
+}
+
+.voice-stage__content[data-split-media='true'] .voice-stage__participants .voice-stage__audio-badge {
+  gap: 2px;
+  padding-inline: 4px;
+}
+
+.voice-stage__content[data-split-media='true'] .voice-stage__participants .voice-stage__audio-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
 .voice-stage__participant-name {
-  max-width: 14ch;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -561,7 +629,11 @@
 
 .voice-stage__portrait {
   position: relative;
+  width: max-content;
+  max-width: 100%;
 }
+
+.voice-stage__participant[data-video='true'] .voice-stage__portrait { width: 100%; }
 
 .voice-stage__portrait > .voice-presence-dot {
   position: absolute;
@@ -572,21 +644,19 @@
   border-color: var(--color-surface-alt);
 }
 
-.voice-stage__portrait[data-audio-off='true'] > .voice-presence-dot {
-  top: 0;
-  bottom: auto;
-}
-
 .voice-stage__audio-badge {
-  z-index: 1;
   display: flex;
   gap: 3px;
-  margin-top: -13px;
   padding: 2px 5px;
   border: 1px solid var(--color-border-strong);
   border-radius: 999px;
   background: var(--color-surface-deep);
   color: var(--color-danger);
+}
+
+.voice-stage__portrait > .voice-stage__audio-badge {
+  position: absolute;
+  inset: auto auto 7px 7px;
 }
 
 .voice-stage__audio-badge svg {
@@ -636,6 +706,32 @@
   width: 32px;
   height: 32px;
 }
+
+.voice-camera {
+  display: flex;
+}
+
+.voice-camera .voice-dock__icon {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.voice-camera .voice-camera__options {
+  width: 23px;
+  height: 32px;
+  padding: 0;
+  border-inline-start: 0;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  background: var(--color-secondary);
+  color: var(--color-text-muted);
+}
+
+.voice-camera__options:hover { color: var(--color-text); }
+.voice-camera__menu.anchored-popover { width: min(260px, calc(100vw - 16px)); }
+.voice-camera__menu > :is(strong, p) { margin: 0; padding: 5px 8px; }
+.voice-camera__menu > .btn { width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.voice-camera__menu > .btn[aria-pressed='true'] { background: var(--color-surface-voice-active); }
 
 .voice-stage__avatar {
   display: grid;
@@ -785,6 +881,11 @@
   color: var(--color-danger);
 }
 
+.voice-stage__controls .voice-dock__icon[data-audio-off='true'] {
+  background: var(--color-secondary);
+  color: var(--color-danger);
+}
+
 .voice-dock__icon svg,
 .chat-input__attach svg {
   width: 16px;
@@ -816,29 +917,36 @@
 
 .voice-media {
   display: flex;
-  justify-content: center;
+  justify-content: safe center;
+  align-content: safe center;
   flex-wrap: wrap;
-  gap: 8px;
-  width: 100%;
+  gap: 10px;
+  padding: 4px;
 }
 
+.voice-media .voice-stage__participant[data-video='true'] {
+  width: min(100%, max(0px, calc((100cqh - 34px) * 16 / 9)), 720px);
+}
+
+.voice-media:has(.voice-stage__participant:nth-child(2)) .voice-stage__participant[data-video='true'] {
+  max-width: calc((100% - 10px) / 2);
+}
+
+.voice-media .voice-stage__participant-name { line-height: 20px; }
+
 .voice-media__tile {
-  width: min(160px, 100%);
-  margin: 0;
+  width: 100%;
+  aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: var(--radius-md);
   background: var(--color-surface-deep);
   text-align: center;
 }
 
-.voice-media__tile--screen { width: min(520px, 100%); }
-
 .voice-media__tile video,
 .voice-media__tile img {
   display: block;
   width: 100%;
-  max-height: 240px;
+  height: 100%;
   object-fit: contain;
 }
-
-.voice-media__tile figcaption { padding: 3px 6px; }

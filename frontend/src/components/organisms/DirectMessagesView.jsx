@@ -2,6 +2,7 @@ import { Button, Input } from '../atoms';
 import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
 import { ChatInput } from './ChatInput';
 import { getPresence, PeerAvatar } from './FriendsView';
+import { linksInText } from './chatLinks';
 
 const searchPath = 'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-2 5 6 6';
 const actions = [
@@ -82,11 +83,7 @@ function collectSharedLinks(messages) {
   const links = new Set();
   for (const { text, kind } of messages) {
     if (kind && kind !== 'text') continue;
-    for (const match of text?.match(/https?:\/\/[^\s<>"']+/gi) ?? []) {
-      const address = match.replace(/[.,!?;:]+$/, '');
-      const url = URL.canParse(address) ? new URL(address) : null;
-      if (url && (url.protocol === 'https:' || url.protocol === 'http:')) links.add(url.href);
-    }
+    for (const url of linksInText(text)) links.add(url.href);
   }
   return [...links];
 }

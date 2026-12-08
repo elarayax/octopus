@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../atoms';
-import { friendsIcon, messagesIcon } from '../atoms/navigationIcons';
+import { AnchoredPopover } from '../atoms/AnchoredPopover';
+import { friendsIcon, messagesIcon, voiceVisibilityIcons } from '../atoms/navigationIcons';
 import { FriendsSidebar, FriendsWorkspace } from '../organisms/FriendsView';
+import { TextRoomIcon } from '../organisms/ChannelChatWorkspace';
 import { DirectMessageHeader, DirectMessageWorkspace, DirectMessagesSidebar, DirectSharedItems } from '../organisms/DirectMessagesView';
 import { ProfileHeader, ProfileSidebar, ProfileWorkspace } from '../organisms/ProfileView';
 
@@ -15,16 +17,26 @@ const navigation = [
   { id: 'settings', label: 'Configuración', icon: 'm10 3-.6 2.5-1.8 1-2.5-.8-2 3.4L5 11v2l-1.9 1.9 2 3.4 2.5-.8 1.8 1L10 21h4l.6-2.5 1.8-1 2.5.8 2-3.4L19 13v-2l1.9-1.9-2-3.4-2.5.8-1.8-1L14 3h-4Zm5 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z' },
 ];
 
-export function MainLayout({ layout, header, status, panels, chat, friends, profileView, voiceRooms, selectedVoiceRoom, onSelectVoiceRoom, voiceDock, leaveChannel, onManageChannel, previewTextRooms, onReloadMods, onOpenMods }) {
+export function MainLayout({ layout, header, status, panels, chat, friends, profileView, voiceRooms, selectedVoiceRoom, onSelectVoiceRoom, voiceDock, leaveChannel, onManageChannel, textRooms, selectedChat, onSelectTextChat, onReloadMods, onOpenMods }) {
   const { sidebarPosition = 'left', panels: enabled = {} } = layout;
   const [section, setSection] = useState('channels');
   const [railExpanded, setRailExpanded] = useState(false);
+  const [contextPinned, setContextPinned] = useState(false);
+  const [contextHovered, setContextHovered] = useState(false);
+  const [contextPeek, setContextPeek] = useState(false);
+  const contextToggle = useRef(null);
+  const contextOpen = contextPinned || contextHovered || contextPeek;
   const [friendSearch, setFriendSearch] = useState('');
   const [directSearch, setDirectSearch] = useState('');
   const [directCode, setDirectCode] = useState('');
   const [channelToLeave, setChannelToLeave] = useState(null);
   const [leaving, setLeaving] = useState(false);
   const leaveDialog = useRef(null);
+  const chatArea = useRef(null);
+  const splitter = useRef(null);
+  const dragOffset = useRef(0);
+  const [splitHeight, setSplitHeight] = useState(0);
+  const [voiceRatio, setVoiceRatio] = useState(0.34);
   const confirmLeave = () => {
     setChannelToLeave(leaveChannel);
     leaveDialog.current.showModal();
@@ -34,15 +46,49 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
   const directOpen = section === 'direct';
   const profileOpen = section === 'profile';
   const showChannel = !friendsOpen && !directOpen && !profileOpen;
+  useEffect(() => {
+    if (showChannel) return;
+    setContextHovered(false);
+    setContextPeek(false);
+  }, [showChannel]);
+  const voicePanel = panel('voice');
+  const hasVoice = Boolean(voicePanel);
+  const hasSplit = hasVoice && Boolean(selectedChat);
+  useEffect(() => {
+    if (!hasSplit || !showChannel) return;
+    const area = chatArea.current;
+    const measure = () => setSplitHeight(Math.max(0, area.clientHeight - splitter.current.offsetHeight));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [hasSplit, showChannel]);
+  const minVoiceHeight = Math.round(Math.min(240, splitHeight * 0.55));
+  const maxVoiceHeight = splitHeight - Math.round(Math.min(148, splitHeight * 0.38));
+  const clampVoiceHeight = (height) => Math.max(minVoiceHeight, Math.min(maxVoiceHeight, Math.round(height)));
+  const voiceHeight = clampVoiceHeight(splitHeight * voiceRatio);
+  const resizeVoice = (height) => {
+    if (splitHeight > 0) setVoiceRatio(clampVoiceHeight(height) / splitHeight);
+  };
   const directPeers = directOpen ? friends.filter((user) => !user.self && user.code) : [];
   const directPeer = directPeers.find((user) => user.code === directCode) ?? directPeers[0];
   const friendTerm = friendSearch.trim().toLowerCase();
   const visibleFriends = friends.filter(({ name, code }) =>
     !friendTerm || [name, code].some((value) => value?.toLowerCase().includes(friendTerm))
   );
+  const openDirect = (code) => {
+    setDirectSearch('');
+    setDirectCode(code);
+    setSection('direct');
+  };
+  const renderChannelMenu = (sectionName, room) => onManageChannel && (
+    <AnchoredPopover label={`Opciones de ${room.name}`} trigger="⋮" triggerClassName="context-icon-button" className="member-menu">
+      {(close) => <Button variant="ghost" size="sm" onClick={() => { close(); onManageChannel(sectionName, room.id); }}>Editar y configurar</Button>}
+    </AnchoredPopover>
+  );
 
   return (
-    <div className={`main-layout main-layout--sidebar-${sidebarPosition}`} data-rail-expanded={railExpanded} data-section={section} data-show-voice-list={Boolean(showChannel && (onManageChannel || (enabled.voice !== false && voiceRooms.length > 1)))}>
+    <div className={`main-layout main-layout--sidebar-${sidebarPosition}`} data-rail-expanded={railExpanded} data-section={section} data-context-mode={showChannel ? (contextPinned ? 'pinned' : 'peek') : undefined}>
       <nav className="main-layout__rail" aria-label="Navegación principal" data-expanded={railExpanded}>
         <div className="rail-brand">
           <button
@@ -117,65 +163,132 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
       {friendsOpen && <FriendsWorkspace users={visibleFriends} />}
       {directOpen && <DirectMessageWorkspace peer={directPeer} />}
       {profileOpen && <ProfileWorkspace profile={profileView} />}
-      <main className="main-layout__chat" hidden={!showChannel}>
-        {panel('voice')}
-        <div className="main-layout__chat-heading">
-          <h2 className="main-layout__chat-title" id="general-chat" tabIndex={-1}>Chat general</h2>
-          {leaveChannel && (
-            <Button className="channel-leave--compact" variant="ghost" size="sm" onClick={confirmLeave}>Abandonar canal</Button>
-          )}
-        </div>
-        {chat}
+      <main ref={chatArea} className="main-layout__chat" hidden={!showChannel} data-split={hasSplit} data-chat-open={Boolean(selectedChat)}
+        style={hasSplit && splitHeight > 0 ? { '--voice-panel-height': `${voiceHeight}px` } : undefined}>
+        {voicePanel}
+        {hasSplit && (
+          <div ref={splitter} className="main-layout__splitter" role="separator" tabIndex={0}
+            aria-label="Altura del área de voz" aria-orientation="horizontal" aria-controls="general-voice"
+            aria-valuemin={minVoiceHeight} aria-valuemax={maxVoiceHeight} aria-valuenow={voiceHeight}
+            aria-valuetext={splitHeight ? `${Math.round(voiceHeight / splitHeight * 100)} % para voz` : undefined}
+            onPointerDown={(event) => {
+              if (!event.isPrimary || event.button !== 0) return;
+              dragOffset.current = event.clientY - event.currentTarget.getBoundingClientRect().top;
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+              resizeVoice(event.clientY - chatArea.current.getBoundingClientRect().top - dragOffset.current);
+            }}
+            onKeyDown={(event) => {
+              const heights = { ArrowUp: voiceHeight - 16, ArrowDown: voiceHeight + 16, Home: minVoiceHeight, End: maxVoiceHeight };
+              if (!Object.hasOwn(heights, event.key)) return;
+              event.preventDefault();
+              resizeVoice(heights[event.key]);
+            }}
+          />
+        )}
+        {selectedChat && chat}
       </main>
       {directOpen && <DirectSharedItems />}
-      <aside className="main-layout__context" aria-label="Secciones del canal" hidden={!showChannel}>
-        {enabled.voice !== false && (
-          <section className="channel-section" aria-labelledby="channel-voice-heading">
-            <div className="channel-admin-context-heading">
-              <h2 className="channel-section__heading" id="channel-voice-heading">Salas de voz <span>{voiceRooms.length}</span></h2>
-              {onManageChannel && <Button className="voice-room-add" size="sm" variant="ghost" title="Nueva sala de voz" aria-label="Nueva sala de voz" onClick={() => onManageChannel('voice-create')}>+</Button>}
+      {showChannel && (
+        <div className="channel-context" data-open={contextOpen} data-pinned={contextPinned}
+          onPointerEnter={(event) => { if (event.pointerType === 'mouse') setContextHovered(true); }}
+          onPointerLeave={(event) => {
+            if (event.pointerType !== 'mouse') return;
+            setContextHovered(false);
+            setContextPeek(false);
+          }}
+          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setContextPeek(false); }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || contextPinned || event.currentTarget.querySelector(':popover-open')) return;
+            setContextPeek(false);
+            setContextHovered(false);
+            contextToggle.current?.focus();
+          }}>
+          {!contextPinned && (
+            <Button ref={contextToggle} className="channel-context__trigger" variant="ghost" size="sm" title="Panel del canal"
+              aria-label="Panel del canal" aria-controls="channel-context-panel" aria-expanded={contextOpen}
+              onClick={() => setContextPeek((open) => !open)}>
+              ‹
+            </Button>
+          )}
+          <aside className="main-layout__context channel-context__panel" id="channel-context-panel" aria-labelledby="channel-context-heading">
+            <header className="channel-context__header">
+              <h2 id="channel-context-heading">Configuración del canal</h2>
+              <Button className="context-icon-button channel-context__pin" variant="ghost" size="sm"
+                title={contextPinned ? 'Desfijar panel' : 'Fijar panel'} aria-label="Fijar panel" aria-pressed={contextPinned}
+                onClick={(event) => {
+                  setContextPeek(contextPinned && event.detail === 0);
+                  setContextPinned((pinned) => !pinned);
+                }}>
+                <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m11 3 6 6-3 1-2 2v3l-2 1-6-6 1-2h3l2-2zM7 13l-4 4" />
+                </svg>
+              </Button>
+              {onManageChannel && (
+                <Button className="context-icon-button" variant="ghost" size="sm" title="Administración del canal"
+                  aria-label="Administración del canal" aria-haspopup="dialog" onClick={() => onManageChannel('general')}>⋮</Button>
+              )}
+            </header>
+            <div className="channel-context__body">
+              {enabled.voice !== false && (
+                <section className="channel-section" aria-labelledby="channel-voice-heading">
+                  <div className="channel-admin-context-heading">
+                    <h2 className="channel-section__heading" id="channel-voice-heading">Canales de voz <span>{voiceRooms.length}</span></h2>
+                    {onManageChannel && <Button className="context-icon-button context-add" size="sm" variant="ghost" title="Crear canal de voz" aria-label="Crear canal de voz" onClick={() => onManageChannel('voice-create')} />}
+                  </div>
+                  {voiceRooms.map((room) => (
+                    <div key={room.id} className="context-room context-room--voice" data-selected={selectedVoiceRoom === room.id}>
+                    <button type="button" className="voice-room-row" aria-label={`${room.name}, ${room.count + room.simulatedCount} de ${room.limit}${room.locked ? ', acceso restringido' : ''}`} aria-pressed={selectedVoiceRoom === room.id} disabled={room.locked} onClick={() => onSelectVoiceRoom(room)}>
+                      <span aria-hidden="true" title={room.access}>
+                        {room.icon || '♪'}
+                      </span>
+                      <span className="voice-room-row__identity">
+                        <strong title={room.name}>{room.name}</strong>
+                        {room.access && room.access !== 'Público' && (
+                          <svg className="voice-room-row__access" role="img" aria-label={room.access} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                            <title>{room.access}</title><path d={voiceVisibilityIcons[room.access]} />
+                          </svg>
+                        )}
+                      </span>
+                      <small>{room.count + room.simulatedCount}/{room.limit}</small>
+                    </button>
+                    {room.id && renderChannelMenu('voice', room)}
+                    </div>
+                  ))}
+                </section>
+              )}
+              <section className="channel-section" aria-labelledby="channel-chat-heading">
+                <div className="channel-admin-context-heading">
+                  <h2 className="channel-section__heading" id="channel-chat-heading">Chats <span>{textRooms.length}</span></h2>
+                  {onManageChannel && <Button className="context-icon-button context-add" size="sm" variant="ghost" title="Crear chat" aria-label="Crear chat" onClick={() => onManageChannel('text-create')} />}
+                </div>
+                {textRooms.map((room) => (
+                  <div key={room.id} className="context-room context-room--voice" data-selected={selectedChat?.id === room.id}>
+                    <button type="button" className="voice-room-row text-room-row" aria-pressed={selectedChat?.id === room.id} onClick={() => onSelectTextChat(room.id)}>
+                      <TextRoomIcon room={room} />
+                      <span className="voice-room-row__identity"><strong title={room.name}>{room.name}</strong></span>
+                    </button>
+                    {renderChannelMenu('text', room)}
+                  </div>
+                ))}
+              </section>
+              {enabled.users !== false && <div className="channel-section">{panels.users(openDirect)}</div>}
+              {leaveChannel && (
+                <Button
+                  className="channel-leave"
+                  variant="danger"
+                  size="sm"
+                  onClick={confirmLeave}
+                >
+                  Abandonar canal
+                </Button>
+              )}
             </div>
-            {voiceRooms.map((room) => (
-              <button key={room.id} type="button" className="voice-room-row" aria-pressed={selectedVoiceRoom === room.id} disabled={room.locked} onClick={() => onSelectVoiceRoom(room)}>
-                <span aria-hidden="true">{room.access && room.access !== 'Público' ? '🔒' : room.icon || '♪'}</span>
-                <span><strong>{room.name}</strong><small>{room.count}/{room.limit} usuarios{room.locked ? ' · Restringida' : ''}</small></span>
-              </button>
-            ))}
-          </section>
-        )}
-        <section className="channel-section" aria-labelledby="channel-chat-heading">
-          <div className="channel-admin-context-heading">
-            <h2 className="channel-section__heading" id="channel-chat-heading">Canales de texto</h2>
-            {onManageChannel && <Button size="sm" variant="ghost" title="Nuevo canal de texto" aria-label="Nuevo canal de texto" onClick={() => onManageChannel('text-create')}>+</Button>}
-          </div>
-          <a className="channel-section__link" href="#general-chat">
-            <span aria-hidden="true">#</span>
-            General
-          </a>
-          {previewTextRooms.map((room) => (
-            <div key={room.id} className="voice-room-preview">
-              <span aria-hidden="true">#</span>
-              <div><strong>{room.name}</strong><small>{room.type} · Simulación</small></div>
-            </div>
-          ))}
-        </section>
-        {enabled.users !== false && (
-          <section className="channel-section" aria-labelledby="channel-users-heading">
-            {panel('users')}
-          </section>
-        )}
-        {leaveChannel && (
-          <Button
-            className="channel-leave"
-            variant="danger"
-            size="sm"
-            onClick={confirmLeave}
-          >
-            Abandonar canal
-          </Button>
-        )}
-        {onManageChannel && <Button className="channel-settings-footer" size="sm" variant="secondary" onClick={() => onManageChannel('general')}>Configuración del canal</Button>}
-      </aside>
+          </aside>
+        </div>
+      )}
       <dialog
         ref={leaveDialog}
         className="settings-modal channel-leave-dialog"

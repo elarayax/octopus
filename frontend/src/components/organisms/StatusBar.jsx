@@ -58,9 +58,6 @@ export function StatusBar({ status, peers, server }) {
               ▶ Iniciar Servidor
             </Button>
           )}
-          {isStarted && server.onManage && (
-            <Button variant="secondary" size="sm" onClick={server.onManage}>⚙️ Editar</Button>
-          )}
           {!isStarted && (
             <AnchoredPopover label={`Configurar servidor (puerto: ${server.port})`} trigger="⚙️" className="port-popover" onOpen={resetIdentity}>
               {(close) => (

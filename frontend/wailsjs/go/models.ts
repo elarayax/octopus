@@ -102,12 +102,30 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ChatAttachment {
+	    name: string;
+	    data: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ChatAttachment(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.data = source["data"];
+	    }
+	}
 	export class Message {
+	    id?: number;
+	    own?: boolean;
+	    edited?: boolean;
 	    sender: string;
 	    text: string;
 	    kind: string;
 	    image?: string;
 	    time?: string;
+	    file?: ChatAttachment;
 	
 	    static createFrom(source: any = {}) {
 	        return new Message(source);
@@ -115,12 +133,34 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.own = source["own"];
+	        this.edited = source["edited"];
 	        this.sender = source["sender"];
 	        this.text = source["text"];
 	        this.kind = source["kind"];
 	        this.image = source["image"];
 	        this.time = source["time"];
+	        this.file = this.convertValues(source["file"], ChatAttachment);
 	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ModLayout {
 	    themeName: string;
@@ -179,6 +219,8 @@ export namespace main {
 	    voiceMuted?: boolean;
 	    voiceDeafened?: boolean;
 	    voiceSpace?: string;
+	    adminMuted?: boolean;
+	    adminDeafened?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new UserEntry(source);
@@ -195,6 +237,8 @@ export namespace main {
 	        this.voiceMuted = source["voiceMuted"];
 	        this.voiceDeafened = source["voiceDeafened"];
 	        this.voiceSpace = source["voiceSpace"];
+	        this.adminMuted = source["adminMuted"];
+	        this.adminDeafened = source["adminDeafened"];
 	    }
 	}
 	export class VoiceSpace {

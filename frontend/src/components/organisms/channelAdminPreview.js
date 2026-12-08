@@ -1,4 +1,5 @@
 export const accessModes = ['Público', 'Privado', 'Visible con acceso restringido', 'Oculto'];
+export const maxVoiceParticipants = 10;
 
 export const permissionGroups = {
   General: ['Visualizar espacios', 'Administrar canal', 'Crear espacios', 'Editar espacios', 'Eliminar espacios', 'Administrar roles', 'Administrar invitaciones'],
@@ -35,14 +36,9 @@ export function initialAdminPreview() {
   return {
     voice: [
       room('voice', 'voice-general', 'Sala general'),
-      room('voice', 'gaming', 'Gaming P2P'),
-      room('voice', 'private-voice', 'Sala privada', { access: 'Privado', limit: 4 }),
     ],
     text: [
       room('text', 'text-general', 'General'),
-      room('text', 'images', 'Imágenes', { type: 'Imágenes', permissions: textPresets.Imágenes }),
-      room('text', 'rules', 'Reglas', { type: 'Reglas', permissions: read }),
-      room('text', 'announcements', 'Anuncios', { type: 'Anuncios', permissions: read }),
     ],
     roles: [
       { id: 'owner', name: 'Propietario', color: '#22c55e', description: 'Control del canal principal', permissions: allPermissions },

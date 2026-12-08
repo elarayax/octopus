@@ -17,31 +17,37 @@ import (
 const VERCEL_URL = "https://server-chat-vercel.vercel.app/api"
 
 type Message struct {
-	Sender string `json:"sender"`
-	Text   string `json:"text"`
-	Kind   string `json:"kind"`            // "text" o "image"
-	Image  string `json:"image,omitempty"` // data URL (solo kind=image)
-	Time   string `json:"time,omitempty"`
+	ID     int64           `json:"id,omitempty"`
+	Own    bool            `json:"own,omitempty"`
+	Edited bool            `json:"edited,omitempty"`
+	Sender string          `json:"sender"`
+	Text   string          `json:"text"`
+	Kind   string          `json:"kind"`            // "text" o "image"
+	Image  string          `json:"image,omitempty"` // data URL (solo kind=image)
+	Time   string          `json:"time,omitempty"`
+	File   *ChatAttachment `json:"file,omitempty"`
 }
 
 type Packet struct {
-	Type       string `json:"type"` // text/audio/hello/avatar/bye/image/history/roster/channel/voice_join/voice_leave
-	Sender     string `json:"sender"`
-	Text       string `json:"text,omitempty"`
-	Audio      string `json:"audio,omitempty"` // base64 encoded PCM chunk
-	Video      string `json:"video,omitempty"`
-	Kind       string `json:"kind,omitempty"`
-	Room       string `json:"room,omitempty"`
-	VoiceSpace string `json:"voiceSpace,omitempty"`
-	Status     string `json:"status,omitempty"`
-	Muted      bool   `json:"muted,omitempty"`
-	Deafened   bool   `json:"deafened,omitempty"`
-	Code       string `json:"code,omitempty"`    // código fijo del equipo emisor
-	Avatar     string `json:"avatar,omitempty"`  // base64 del WebP (estático o animado)
-	Image      string `json:"image,omitempty"`   // base64 del WebP de chat
-	History    string `json:"history,omitempty"` // JSON con mensajes para sincronizar
-	Online     bool   `json:"online,omitempty"`  // roster: si el miembro está activo
-	Channel    string `json:"channel,omitempty"` // JSON con ChannelInfo (solo el host)
+	Type          string `json:"type"` // text/audio/hello/avatar/bye/image/history/roster/channel/voice_join/voice_leave
+	Sender        string `json:"sender"`
+	Text          string `json:"text,omitempty"`
+	Audio         string `json:"audio,omitempty"` // base64 encoded PCM chunk
+	Video         string `json:"video,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Room          string `json:"room,omitempty"`
+	VoiceSpace    string `json:"voiceSpace,omitempty"`
+	Status        string `json:"status,omitempty"`
+	Muted         bool   `json:"muted,omitempty"`
+	Deafened      bool   `json:"deafened,omitempty"`
+	AdminMuted    bool   `json:"adminMuted,omitempty"`
+	AdminDeafened bool   `json:"adminDeafened,omitempty"`
+	Code          string `json:"code,omitempty"`    // código fijo del equipo emisor
+	Avatar        string `json:"avatar,omitempty"`  // base64 del WebP (estático o animado)
+	Image         string `json:"image,omitempty"`   // base64 del WebP de chat
+	History       string `json:"history,omitempty"` // JSON con mensajes para sincronizar
+	Online        bool   `json:"online,omitempty"`  // roster: si el miembro está activo
+	Channel       string `json:"channel,omitempty"` // JSON con ChannelInfo (solo el host)
 }
 
 // ChannelInfo es la identidad del canal que muestra el header
@@ -62,6 +68,8 @@ type UserEntry struct {
 	VoiceMuted    bool   `json:"voiceMuted,omitempty"`
 	VoiceDeafened bool   `json:"voiceDeafened,omitempty"`
 	VoiceSpace    string `json:"voiceSpace,omitempty"`
+	AdminMuted    bool   `json:"adminMuted,omitempty"`
+	AdminDeafened bool   `json:"adminDeafened,omitempty"`
 }
 
 type NodeInfo struct {
@@ -83,6 +91,8 @@ type App struct {
 	voiceRoomCode     string
 	voiceSpace        string
 	voiceCatalogs     map[string][]VoiceSpace
+	memberRoles       map[string]map[string]MemberRole
+	voiceRestrictions map[string]voiceRestriction
 	voiceJoinReply    chan string
 	voiceJoinToken    string
 	voiceReservations map[string]voiceReservation
@@ -179,8 +189,7 @@ func (a *App) SendMessage(text string) string {
 	}
 
 	if sent > 0 {
-		a.saveMessage(currentUser, text)
-		runtime.EventsEmit(a.ctx, "receive_message", Message{Sender: currentUser, Text: text})
+		a.receiveOwnChatMessage(currentUser, "text", text)
 		return "Enviado"
 	}
 
@@ -324,6 +333,7 @@ func (a *App) GetUsers() []UserEntry {
 		entry := UserEntry{
 			Name: m.Nombre, Online: online[m.Codigo], Avatar: avatar, Code: m.Codigo,
 			VoiceStatus: voice.Status, VoiceMuted: voice.Muted, VoiceDeafened: voice.Deafened, VoiceSpace: voice.VoiceSpace,
+			AdminMuted: voice.AdminMuted, AdminDeafened: voice.AdminDeafened,
 		}
 		if entry.Online {
 			activos = append(activos, entry)

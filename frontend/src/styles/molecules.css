@@ -100,6 +100,22 @@
   color: hsl(var(--hue) 75% 76%);
 }
 .chat-message__body { min-width: 0; }
+.chat-message__header,
+.chat-message__entry {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+.chat-message__role,
+.chat-message__time {
+  font-size: 0.7rem;
+  color: var(--color-text-faint);
+}
+.chat-message__role { font-weight: 600; }
+.chat-message__time { font-variant-numeric: tabular-nums; }
 .chat-message__entries { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 
 .chat-message__text {
@@ -111,7 +127,9 @@
   background: var(--color-neutral);
   color: var(--color-text);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
+.chat-message__text a { color: var(--color-info-soft); text-decoration: underline; }
 .chat-message__image {
   display: block;
   margin-top: 4px;
@@ -130,16 +148,7 @@
 
 /* ---------- VoiceStatus ---------- */
 .voice-status {
-  margin-top: 4px;
-  font-size: 0.85rem;
+  flex: none;
+  font: 0.72rem var(--font-mono);
   color: var(--color-text-muted);
-}
-.voice-status--active { color: var(--color-success-soft); }
-.voice-status__remote {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 1px 9px;
-  border-radius: 999px;
-  background: rgba(79, 224, 176, 0.14);
-  color: var(--color-success-soft);
 }

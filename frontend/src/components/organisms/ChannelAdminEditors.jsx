@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Input } from '../atoms';
 import { AnchoredPopover } from '../atoms/AnchoredPopover';
-import { accessModes, newPreviewItem, permissionGroups, textPresets } from './channelAdminPreview';
+import { accessModes, maxVoiceParticipants, newPreviewItem, permissionGroups, textPresets } from './channelAdminPreview';
 
 export function AdminAccess({ value, onChange, channel = false }) {
   return (
@@ -81,13 +81,14 @@ export function ChannelIdentityEditor({ channel, code, onSave, onPickIcon }) {
 
 const itemNames = { voice: 'sala de voz', text: 'canal de texto', roles: 'rol' };
 
-export function AdminCollection({ kind, items, roles, voiceCounts, editable, onChange }) {
-  const [draft, setDraft] = useState(null);
+export function AdminCollection({ kind, items, roles, voiceCounts, editable, onChange, editItem }) {
+  const [draft, setDraft] = useState(() => items.find(({ id }) => id === editItem) ?? null);
   const [removing, setRemoving] = useState(null);
   const [overrideRole, setOverrideRole] = useState('');
   const itemName = itemNames[kind];
   const isRole = kind === 'roles';
   const isVoice = kind === 'voice';
+  const editsGeneralChat = draft?.id === 'text-general';
   const groups = isRole ? permissionGroups : isVoice ? { Voz: permissionGroups.Voz } : { Texto: permissionGroups.Texto };
   const patch = (key, value) => setDraft((current) => ({ ...current, [key]: value }));
   const allowedItems = editable || isRole ? items : items.filter((item) => item.access !== 'Oculto');
@@ -111,20 +112,20 @@ export function AdminCollection({ kind, items, roles, voiceCounts, editable, onC
                 <strong style={isRole ? { color: item.color } : undefined}>{!isRole && (item.access === 'Privado' || item.access === 'Oculto') && <span aria-label="Acceso restringido">🔒 </span>}{item.name}</strong>
                 <small>{isRole ? `Posición ${index + 1}` : isVoice ? `${voiceCounts[item.id] ?? 0}/${item.limit} usuarios · ${item.access}` : `${item.type} · ${item.access}`}</small>
               </div>
-              {editable && item.id !== 'owner' && (
+              {editable && (isRole ? item.id !== 'owner' : item.quickCreated || item.id === 'text-general') && (
                 <AnchoredPopover label={`Acciones para ${item.name}`} trigger="⋮">
                   {(close) => <>
                     <Button size="sm" variant="ghost" onClick={() => { close(); setOverrideRole(''); setDraft({ ...item }); }}>Editar</Button>
                     <Button size="sm" variant="ghost" disabled={index === 0 || (isRole && index === 1)} onClick={() => { close(); move(index, -1); }}>Subir</Button>
                     <Button size="sm" variant="ghost" disabled={index === items.length - 1} onClick={() => { close(); move(index, 1); }}>Bajar</Button>
-                    {item.id !== 'member' && <Button className="anchored-popover__destructive" size="sm" variant="ghost" onClick={() => { close(); setRemoving(item); }}>Eliminar</Button>}
+                    {item.id !== 'member' && item.id !== 'text-general' && <Button className="anchored-popover__destructive" size="sm" variant="ghost" disabled={isVoice && voiceCounts[item.id] > 0} onClick={() => { close(); setRemoving(item); }}>Eliminar</Button>}
                   </>}
                 </AnchoredPopover>
               )}
             </div>
             {removing?.id === item.id && (
               <div className="channel-admin__confirm">
-                ¿Eliminar «{item.name}» de la simulación?
+                ¿Eliminar «{item.name}»?
                 <Button size="sm" variant="secondary" onClick={() => setRemoving(null)}>No</Button>
                 <Button size="sm" variant="danger" onClick={() => {
                   onChange(items.filter(({ id }) => id !== item.id), `Eliminó ${itemName}: ${item.name}`);
@@ -137,22 +138,22 @@ export function AdminCollection({ kind, items, roles, voiceCounts, editable, onC
         ))}
       </ul>
       {editable && draft && (
-        <form className="channel-admin__form channel-admin__editor" onSubmit={(event) => {
+        <form className="channel-admin__form channel-admin__editor" onSubmit={async (event) => {
           event.preventDefault();
           if (!draft.name.trim()) return;
           const exists = items.some(({ id }) => id === draft.id);
           const item = { ...draft, name: draft.name.trim(), ...(!exists && !isRole ? { quickCreated: true } : {}) };
-          onChange(exists ? items.map((current) => current.id === item.id ? item : current) : [...items, item], `${exists ? 'Editó' : 'Creó'} ${itemName}: ${item.name}`);
-          setDraft(null);
+          const saved = await onChange(exists ? items.map((current) => current.id === item.id ? item : current) : [...items, item], `${exists ? 'Editó' : 'Creó'} ${itemName}: ${item.name}`);
+          if (saved !== false) setDraft(null);
         }}>
-          <label>Nombre<Input value={draft.name} onChange={(event) => patch('name', event.target.value)} required /></label>
+          <label>Nombre<Input autoFocus={Boolean(editItem)} value={draft.name} onChange={(event) => patch('name', event.target.value)} required /></label>
           <label>Descripción<Input value={draft.description} onChange={(event) => patch('description', event.target.value)} /></label>
-          {isRole ? (
+          {!editsGeneralChat && (isRole ? (
             <label>Color <input type="color" value={draft.color} onChange={(event) => patch('color', event.target.value)} /><strong style={{ color: draft.color }}>Usuario · {draft.name || 'Rol'}</strong></label>
           ) : (
             <>
               {isVoice ? (
-                <label>Capacidad<Input type="number" min="1" max="99" value={draft.limit} onChange={(event) => patch('limit', Number(event.target.value))} required /></label>
+                <label>Capacidad<Input type="number" min="1" max={maxVoiceParticipants} value={draft.limit} onChange={(event) => patch('limit', Number(event.target.value))} required /></label>
               ) : (
                 <label>Tipo de chat<select className="select" value={draft.type} onChange={(event) => {
                   const type = event.target.value;
@@ -172,14 +173,14 @@ export function AdminCollection({ kind, items, roles, voiceCounts, editable, onC
                 {roles.filter(({ id }) => id !== 'owner').map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
               </select></label>
             </>
-          )}
-          <Permissions groups={groups} selected={draft.overrides?.[overrideRole] ?? draft.permissions} onChange={(permissions) => {
+          ))}
+          {!editsGeneralChat && <Permissions groups={groups} selected={draft.overrides?.[overrideRole] ?? draft.permissions} onChange={(permissions) => {
             if (overrideRole) patch('overrides', { ...draft.overrides, [overrideRole]: permissions });
             else patch('permissions', permissions);
-          }} />
+          }} />}
           <div className="channel-admin__actions">
             <Button variant="secondary" onClick={() => setDraft(null)}>Cancelar</Button>
-            <Button variant="success" type="submit">Guardar en la simulación</Button>
+            <Button variant="success" type="submit">{isVoice ? 'Guardar canal de voz' : 'Guardar'}</Button>
           </div>
         </form>
       )}

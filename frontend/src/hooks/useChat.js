@@ -1,61 +1,68 @@
-import { useState, useEffect, useCallback } from 'react';
-import { SendMessage, SendImageFromDialog, GetChatHistory } from '../../wailsjs/go/main/App';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { SendMessage, SendChatAttachment, GetChatHistory } from '../../wailsjs/go/main/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
+import { isChatImage, readChatAttachment } from '../components/organisms/chatAttachments';
 
-export function useChat({ notify }) {
-  const [messages, setMessages] = useState([]);
+export function useChat({ notify, channel }) {
+  const [history, setHistory] = useState(null);
+  const request = useRef(0);
 
   const reload = useCallback(() => {
+    if (!channel) return;
+    const id = ++request.current;
     GetChatHistory()
-      .then((history) => {
-        setMessages(history || []);
+      .then((messages) => {
+        if (id === request.current) setHistory({ channel, messages: messages ?? [] });
       })
       .catch((err) => console.error('Error cargando historial de SQLite:', err));
-  }, []);
+  }, [channel]);
 
   useEffect(() => {
+    if (!channel) return;
     reload();
 
     const offMsg = EventsOn('receive_message', (msg) => {
-      setMessages((prev) => [...prev, msg]);
+      const message = { ...msg, time: msg.time || new Date().toISOString().slice(0, 19).replace('T', ' ') };
+      setHistory((current) => ({ channel, messages: [...(current?.channel === channel ? current.messages : []), message] }));
     });
     // Al conectar con un peer se fusionan los historiales: recargar
     const offSync = EventsOn('history_synced', () => {
       reload();
     });
-    // Al cambiar de canal: recargar mensajes del canal activo
-    const offSwitch = EventsOn('channel_switched', () => {
-      reload();
-    });
     return () => {
+      request.current += 1;
       offMsg();
       offSync();
-      offSwitch();
     };
-  }, [reload]);
+  }, [channel, reload]);
 
   const send = useCallback(
     async (text) => {
       if (!text.trim()) return;
       try {
         const res = await SendMessage(text);
-        if (res !== 'Enviado') notify(res, 'error');
+        if (res === 'Enviado') return true;
+        notify(res, 'error');
       } catch (err) {
         notify(`No se pudo enviar el mensaje: ${err}`, 'error');
       }
+      return false;
     },
     [notify]
   );
 
-  const sendImage = useCallback(async () => {
+  const sendAttachment = useCallback(async (file) => {
     try {
-      const res = await SendImageFromDialog();
-      if (!res) return; // usuario canceló el diálogo
-      if (res !== 'Enviado') notify(res, 'error');
+      const data = await readChatAttachment(file);
+      const image = isChatImage(file);
+      const res = await SendChatAttachment(channel, file.name, data, image);
+      if (res === 'Enviado') return true;
+      notify(res, 'error');
     } catch (err) {
-      notify(`No se pudo enviar la imagen: ${err}`, 'error');
+      notify(`No se pudo enviar el archivo: ${err}`, 'error');
     }
-  }, [notify]);
+    return false;
+  }, [channel, notify]);
 
-  return { messages, send, sendImage, reload };
+  return { messages: history?.channel === channel ? history.messages : [], send, sendAttachment, reload };
 }

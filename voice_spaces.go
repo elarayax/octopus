@@ -36,6 +36,11 @@ func (a *App) UpdateVoiceSpaces(channel string, spaces []VoiceSpace) {
 	if channel == "" || (channel != "LOCAL" && channel != a.GetPersonalChannelCode()) {
 		return
 	}
+	for _, space := range spaces {
+		if space.Limit < 1 || space.Limit > 10 {
+			return
+		}
+	}
 	a.mu.Lock()
 	if a.voiceCatalogs == nil {
 		a.voiceCatalogs = make(map[string][]VoiceSpace)
@@ -43,12 +48,20 @@ func (a *App) UpdateVoiceSpaces(channel string, spaces []VoiceSpace) {
 	a.voiceCatalogs[channel] = spaces
 	host := a.isHost && channel == a.myCode
 	var peers []string
+	var excluded []string
 	if host {
 		for id := range a.peers {
 			peers = append(peers, id)
+			member := a.voicePeers[id]
+			if member.Room == channel && member.VoiceSpace != "" && !a.voiceSpacePermitsLocked(channel, member.VoiceSpace, id) {
+				excluded = append(excluded, id)
+			}
 		}
 	}
 	a.mu.Unlock()
+	for _, id := range excluded {
+		_ = a.ModerateMember(channel, id, "disconnect", "")
+	}
 	for _, id := range peers {
 		a.sendVoiceSpaces(id)
 	}
@@ -260,6 +273,18 @@ func (a *App) peerInSpaceLocked(code, channel, space string) bool {
 	return ok && (member.Room == channel || member.Room == "") && member.VoiceSpace == space
 }
 
+func (a *App) voiceSpacePermitsLocked(channel, space, code string) bool {
+	if space == "" {
+		return true
+	}
+	for _, candidate := range a.voiceCatalogs[channel] {
+		if candidate.ID == space {
+			return candidate.permits(code)
+		}
+	}
+	return false
+}
+
 func (a *App) voiceSpaceVisibleLocked(channel, space, code string) bool {
 	if space == "" {
 		return true
@@ -277,9 +302,12 @@ func (a *App) receiveVoicePresence(remoteID string, packet Packet) {
 	host := a.isHost && (packet.Room == a.myCode || packet.Room == "")
 	var previous Packet
 	var usedReservation bool
+	var moderatedPeer *webrtc.DataChannel
 	if host {
 		packet.Room, packet.Code = a.myCode, remoteID
 		previous = a.voicePeers[remoteID]
+		restriction := a.voiceRestrictions[remoteID]
+		packet.AdminMuted, packet.AdminDeafened = restriction.muted, restriction.deafened
 		admitted := a.peerInSpaceLocked(remoteID, packet.Room, packet.VoiceSpace)
 		if reserved, ok := a.voiceReservations[remoteID]; ok && packet.Type == "voice_join" &&
 			reserved.channel == packet.Room && reserved.space == packet.VoiceSpace && time.Now().Before(reserved.expires) {
@@ -289,6 +317,11 @@ func (a *App) receiveVoicePresence(remoteID string, packet Packet) {
 		if !admitted && (packet.Type != "voice_join" || packet.VoiceSpace != "" || a.voiceAdmissionLocked(packet.Room, "", remoteID) != "") {
 			a.mu.Unlock()
 			return
+		}
+		if packet.Type == "voice_join" && previous.Type == "" && (packet.AdminMuted || packet.AdminDeafened) {
+			if session := a.peers[remoteID]; session != nil {
+				moderatedPeer = session.dc
+			}
 		}
 	} else if remoteID != packet.Room && !(packet.Room == "" && packet.VoiceSpace == "") {
 		a.mu.Unlock()
@@ -310,6 +343,11 @@ func (a *App) receiveVoicePresence(remoteID string, packet Packet) {
 	}
 	a.mu.Unlock()
 	a.handlePacket(remoteID, packet)
+	if moderatedPeer != nil {
+		instruction := packet
+		instruction.Type, instruction.Kind = "voice_moderation", "mute"
+		sendVoicePresence(moderatedPeer, instruction)
+	}
 	if usedReservation {
 		a.mu.Lock()
 		delete(a.voiceReservations, remoteID)

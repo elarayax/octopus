@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import { Button } from './Button';
 
-export function AnchoredPopover({ label, trigger, className = '', onOpen, children }) {
+export function AnchoredPopover({ label, trigger, className = '', triggerClassName = '', onOpen, children }) {
   const id = useId();
   const anchor = useRef(null);
   const panel = useRef(null);
@@ -27,13 +27,13 @@ export function AnchoredPopover({ label, trigger, className = '', onOpen, childr
       if (!entry.isIntersecting && element.matches(':popover-open')) element.hidePopover();
     });
     visibility.observe(anchor.current);
-    element.addEventListener('toggle', position);
+    element.addEventListener('toggle', position, true);
     window.addEventListener('resize', position);
     window.addEventListener('scroll', position, true);
     return () => {
       observer.disconnect();
       visibility.disconnect();
-      element.removeEventListener('toggle', position);
+      element.removeEventListener('toggle', position, true);
       window.removeEventListener('resize', position);
       window.removeEventListener('scroll', position, true);
     };
@@ -43,7 +43,7 @@ export function AnchoredPopover({ label, trigger, className = '', onOpen, childr
 
   return (
     <>
-      <Button ref={anchor} variant="ghost" size="sm" className="anchored-popover__trigger" title={label} aria-label={label}
+      <Button ref={anchor} variant="ghost" size="sm" className={`anchored-popover__trigger ${triggerClassName}`} title={label} aria-label={label}
         popoverTarget={id} onClick={() => {
           if (!panel.current.matches(':popover-open')) onOpen?.();
         }}>

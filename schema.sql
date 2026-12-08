@@ -54,12 +54,34 @@ CREATE TABLE IF NOT EXISTS mensaje (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     contenido TEXT NOT NULL,
     tipo VARCHAR(10) NOT NULL DEFAULT 'text',
+    local_author INTEGER NOT NULL DEFAULT 0,
+    local_edit TEXT,
+    local_deleted INTEGER NOT NULL DEFAULT 0,
     id_canal INTEGER NOT NULL,
     id_usuario VARCHAR(255) NOT NULL,
     creado_en DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (id_canal) REFERENCES canal(id) ON DELETE CASCADE,
     FOREIGN KEY (id_usuario) REFERENCES usuario(id)
 );
+
+-- Chats de texto adicionales del canal personal
+CREATE TABLE IF NOT EXISTS text_chat_catalog (
+    channel_code TEXT PRIMARY KEY REFERENCES canal(codigo) ON DELETE CASCADE,
+    settings TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS text_chat_message (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_code TEXT NOT NULL REFERENCES canal(codigo) ON DELETE CASCADE,
+    chat_id TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    body TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'text',
+    edited INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS text_chat_message_history ON text_chat_message(channel_code, chat_id, id);
 
 -- 7. Publicaciones de Foro (Posts)
 CREATE TABLE IF NOT EXISTS foro_post (

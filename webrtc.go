@@ -232,6 +232,7 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 			a.sendHello(dc)
 			a.sendVoiceRoster(remoteID, dc)
 			a.sendVoiceSpaces(remoteID)
+			a.sendMemberRolesTo(dc)
 			a.sendAvatarTo(dc)
 			// Presentarle también los demás usuarios conocidos (topología
 			// estrella: los clientes no se hablan directo entre ellos)
@@ -253,6 +254,18 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		var pkt Packet
 		if err := json.Unmarshal(msg.Data, &pkt); err == nil {
+			if pkt.Type == "member_roles" {
+				if isChat {
+					a.receiveMemberRoles(remoteID, pkt)
+				}
+				return
+			}
+			if pkt.Type == "voice_moderation" {
+				if isChat {
+					a.receiveVoiceModeration(remoteID, pkt)
+				}
+				return
+			}
 			if dc.Label() == "chat" && a.handleVoiceSpacePacket(remoteID, pkt) {
 				return
 			}
@@ -271,6 +284,11 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 					a.receiveVideo(remoteID, pkt)
 				}
 				return
+			}
+			if pkt.Type == "file" {
+				if file, _ := decodeChatAttachment(pkt.Text); !isChat || file == nil {
+					return
+				}
 			}
 			a.handlePacket(remoteID, pkt)
 
@@ -412,7 +430,8 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 			if !alreadyJoined {
 				runtime.EventsEmit(a.ctx, "voice_peer_joined", code)
 			} else if previous.Status != pkt.Status || previous.Room != pkt.Room || previous.VoiceSpace != pkt.VoiceSpace ||
-				previous.Muted != pkt.Muted || previous.Deafened != pkt.Deafened {
+				previous.Muted != pkt.Muted || previous.Deafened != pkt.Deafened ||
+				previous.AdminMuted != pkt.AdminMuted || previous.AdminDeafened != pkt.AdminDeafened {
 				runtime.EventsEmit(a.ctx, "voice_peer_updated", code)
 			}
 		}
@@ -503,13 +522,10 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 		}
 
 	case "image":
-		dataURL := "data:image/webp;base64," + pkt.Image
-		a.saveMessageKind(pkt.Sender, pkt.Image, "image", "")
-		runtime.EventsEmit(a.ctx, "receive_message", Message{
-			Sender: pkt.Sender,
-			Kind:   "image",
-			Image:  dataURL,
-		})
+		a.receiveChatAttachment(pkt.Sender, "image", pkt.Image)
+
+	case "file":
+		a.receiveChatAttachment(pkt.Sender, "file", pkt.Text)
 
 	case "history_req":
 		// Responder con nuestro historial por el mismo canal
@@ -719,6 +735,7 @@ func (a *App) removePeer(id string) {
 	var remaining int
 	_, wasInVoice := a.voicePeers[id]
 	delete(a.voicePeers, id)
+	delete(a.voiceRestrictions, id)
 	if s, exists := a.peers[id]; exists {
 		if s.pc != nil {
 			_ = s.pc.Close()

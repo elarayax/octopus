@@ -100,6 +100,11 @@ func (a *App) initDB() error {
 	// Migración: instalaciones antiguas no tienen la columna tipo
 	// (ignora el error "duplicate column name" si ya existe)
 	_, _ = db.Exec(`ALTER TABLE mensaje ADD COLUMN tipo VARCHAR(10) NOT NULL DEFAULT 'text'`)
+	_, _ = db.Exec(`ALTER TABLE text_chat_message ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'`)
+	_, _ = db.Exec(`ALTER TABLE text_chat_message ADD COLUMN edited INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE mensaje ADD COLUMN local_author INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE mensaje ADD COLUMN local_edit TEXT`)
+	_, _ = db.Exec(`ALTER TABLE mensaje ADD COLUMN local_deleted INTEGER NOT NULL DEFAULT 0`)
 
 	// Migración: crear canal por defecto para los mensajes existentes
 	_, _ = db.Exec(`INSERT INTO canal (id, codigo, nombre) VALUES (1, 'LOCAL', 'Canal local') ON CONFLICT(id) DO NOTHING`)
@@ -332,9 +337,10 @@ func (a *App) GetChatHistory() []Message {
 	}
 
 	rows, err := a.db.Query(`
-		SELECT id_usuario, contenido, tipo, strftime('%Y-%m-%d %H:%M:%S', creado_en)
+		SELECT id, id_usuario, COALESCE(local_edit, contenido), tipo, strftime('%Y-%m-%d %H:%M:%S', creado_en),
+		       local_author, local_edit IS NOT NULL
 		FROM mensaje
-		WHERE id_canal = ?
+		WHERE id_canal = ? AND local_deleted = 0
 		ORDER BY creado_en ASC, id ASC
 	`, a.currentChannelID)
 	if err != nil {
@@ -346,12 +352,8 @@ func (a *App) GetChatHistory() []Message {
 	for rows.Next() {
 		var msg Message
 		var contenido string
-		if err := rows.Scan(&msg.Sender, &contenido, &msg.Kind, &msg.Time); err == nil {
-			if msg.Kind == "image" {
-				msg.Image = "data:image/webp;base64," + contenido
-			} else {
-				msg.Text = contenido
-			}
+		if err := rows.Scan(&msg.ID, &msg.Sender, &contenido, &msg.Kind, &msg.Time, &msg.Own, &msg.Edited); err == nil {
+			setMessageContent(&msg, contenido)
 			history = append(history, msg)
 		}
 	}
@@ -444,7 +446,11 @@ func (a *App) mergeHistory(historyJSON string) int {
 		if m.Sender == "" || m.Time == "" {
 			continue
 		}
-		if m.Kind != "image" {
+		if m.Kind == "file" {
+			if file, _ := decodeChatAttachment(m.Body); file == nil {
+				continue
+			}
+		} else if m.Kind != "image" {
 			m.Kind = "text"
 		}
 		if a.messageExists(m.Sender, m.Body, m.Time) {

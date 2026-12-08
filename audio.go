@@ -88,7 +88,11 @@ func (a *App) receiveVoiceAudio(remoteID string, packet Packet) {
 func (a *App) voiceMediaChannelsLocked(channel, space, sender string, video bool) []*webrtc.DataChannel {
 	var channels []*webrtc.DataChannel
 	for id, session := range a.peers {
-		if id == sender || (id != channel && !(a.isHost && a.myCode == channel && a.peerInSpaceLocked(id, channel, space))) {
+		if id == sender || (id != channel && !(a.isHost && a.myCode == channel &&
+			a.peerInSpaceLocked(id, channel, space) && a.voiceSpacePermitsLocked(channel, space, id))) {
+			continue
+		}
+		if !video && a.isHost && channel == a.myCode && a.voicePeers[id].AdminDeafened {
 			continue
 		}
 		ch := session.dca
@@ -116,7 +120,12 @@ func (a *App) routeVoiceMedia(remoteID string, packet *Packet, video bool) (bool
 	listening := a.voiceRoomID != 0 && a.voiceRoomID == a.currentChannelID &&
 		a.voiceRoomCode == packet.Room && a.voiceSpace == packet.VoiceSpace
 	if a.isHost && packet.Room == a.myCode {
-		if !a.peerInSpaceLocked(remoteID, packet.Room, packet.VoiceSpace) {
+		if !a.peerInSpaceLocked(remoteID, packet.Room, packet.VoiceSpace) ||
+			!a.voiceSpacePermitsLocked(packet.Room, packet.VoiceSpace, remoteID) {
+			return false, nil
+		}
+		member := a.voicePeers[remoteID]
+		if !video && (member.AdminMuted || member.AdminDeafened) {
 			return false, nil
 		}
 		packet.Code = remoteID

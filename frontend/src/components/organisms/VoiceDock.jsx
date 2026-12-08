@@ -55,27 +55,34 @@ function DisconnectButton({ onClick, disabled }) {
   );
 }
 
-export function VoiceCallControls({ call, video, screen, audioControl }) {
+export function VoiceCallControls({ call, video, screen, audioControl, cameraOptions, highlightAudioOff = false }) {
+  const deafened = call.deafened || (highlightAudioOff && call.moderation?.deafened);
+  const muted = call.muted || (highlightAudioOff && (call.moderation?.muted || call.moderation?.deafened));
+  const cameraToggle = (
+    <VoiceControl
+      label={video.on || video.starting ? 'Apagar cámara' : 'Activar cámara'}
+      icon={`M3 5h12v14H3zM15 10l6-4v12l-6-4${video.on ? '' : 'M3 3l18 18'}`}
+      pressed={video.on || video.starting}
+      onClick={video.toggle}
+    />
+  );
   return (
     <>
       <VoiceControl
         label={call.muted ? 'Activar micrófono' : 'Silenciar micrófono'}
-        icon={microphoneIcon + (call.muted ? audioOffStroke : '')}
+        icon={microphoneIcon + (muted ? audioOffStroke : '')}
+        data-audio-off={highlightAudioOff ? Boolean(muted) : undefined}
         pressed={call.muted}
         onClick={call.toggleMute}
       />
       <VoiceControl
         label={call.deafened ? 'Reactivar audio del canal' : 'Ensordecer'}
-        icon={headphonesIcon + (call.deafened ? audioOffStroke : '')}
+        icon={headphonesIcon + (deafened ? audioOffStroke : '')}
+        data-audio-off={highlightAudioOff ? Boolean(deafened) : undefined}
         pressed={call.deafened}
         onClick={call.toggleDeafen}
       />
-      <VoiceControl
-        label={video.on || video.starting ? 'Apagar cámara' : 'Activar cámara'}
-        icon={`M3 5h12v14H3zM15 10l6-4v12l-6-4${video.on ? '' : 'M3 3l18 18'}`}
-        pressed={video.on || video.starting}
-        onClick={video.toggle}
-      />
+      {!cameraOptions && cameraToggle}
       <VoiceControl
         label={screen.on || screen.starting ? 'Dejar de compartir pantalla' : 'Compartir pantalla'}
         icon="M3 4h18v13H3zM8 21h8m-4-4v4m-3-10 3-3 3 3m-3-3v6"
@@ -83,6 +90,7 @@ export function VoiceCallControls({ call, video, screen, audioControl }) {
         onClick={screen.toggle}
       />
       {audioControl}
+      {cameraOptions && <div className="voice-camera">{cameraToggle}{cameraOptions}</div>}
       <DisconnectButton onClick={call.leave} disabled={call.joining} />
     </>
   );

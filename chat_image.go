@@ -2,10 +2,8 @@ package main
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"os"
 
-	"github.com/pion/webrtc/v4"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -13,6 +11,7 @@ import (
 // (animado si es GIF) y la envía como mensaje de chat a todos los peers.
 // Devuelve "Enviado", "" si se canceló, o el error correspondiente.
 func (a *App) SendImageFromDialog() string {
+	channel := a.GetCurrentChannelCode()
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
 		Title: "Enviar imagen al chat",
 		Filters: []runtime.FileFilter{
@@ -28,49 +27,15 @@ func (a *App) SendImageFromDialog() string {
 		return "Error: no se pudo leer el archivo"
 	}
 
+	return a.sendChatImage(channel, data)
+}
+
+func (a *App) sendChatImage(channel string, data []byte) string {
 	optimized, err := processImage(data, chatImageMaxDim, chatImageMaxBytes)
 	if err != nil {
 		return "Error: " + err.Error()
 	}
 
-	a.mu.Lock()
-	currentUser := a.username
-	sessions := make([]*PeerSession, 0, len(a.peers))
-	for _, s := range a.peers {
-		sessions = append(sessions, s)
-	}
-	a.mu.Unlock()
-
-	if len(sessions) == 0 {
-		return "Error: No hay ningún peer conectado actualmente"
-	}
-
 	b64 := base64.StdEncoding.EncodeToString(optimized)
-	pkt := Packet{Type: "image", Sender: currentUser, Code: a.myCode, Image: b64}
-	raw, err := json.Marshal(pkt)
-	if err != nil {
-		return "Error codificando imagen"
-	}
-
-	sent := 0
-	for _, s := range sessions {
-		if s.dc != nil && s.dc.ReadyState() == webrtc.DataChannelStateOpen {
-			if err := s.dc.SendText(string(raw)); err == nil {
-				sent++
-			}
-		}
-	}
-
-	if sent == 0 {
-		return "Error: No se pudo enviar la imagen a los peers conectados"
-	}
-
-	// Guardar en el historial local y mostrarla en el propio chat
-	a.saveMessageKind(currentUser, b64, "image", "")
-	runtime.EventsEmit(a.ctx, "receive_message", Message{
-		Sender: currentUser,
-		Kind:   "image",
-		Image:  "data:image/webp;base64," + b64,
-	})
-	return "Enviado"
+	return a.broadcastChatAttachment(channel, Packet{Type: "image", Image: b64}, b64)
 }

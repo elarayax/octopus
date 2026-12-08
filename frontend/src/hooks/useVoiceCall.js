@@ -26,12 +26,14 @@ export function useVoiceCall({ notify }) {
   const [joining, setJoining] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [deafened, setDeafened] = useState(false);
+  const [moderation, setModeration] = useState({ muted: false, deafened: false });
   const [away, setAway] = useState(false);
   const muted = micMuted || deafened;
-  const playback = useAudioPlayback(active && !deafened ? prefs.playbackGain : 0, active);
+  const effectiveMuted = muted || moderation.muted || moderation.deafened;
+  const playback = useAudioPlayback(active && !deafened && !moderation.deafened ? prefs.playbackGain : 0, active);
   const { speakers, detect } = useSpeakingActivity(active && !muted);
   const joiningRef = useRef(false);
-  const mic = useMicCapture({ gain: prefs.micGain, muted: !active || muted, onLevel: (level) => detect('self', level) });
+  const mic = useMicCapture({ gain: prefs.micGain, muted: !active || effectiveMuted, onLevel: (level) => detect('self', level) });
 
   useEffect(() => {
     if (!active || !muted) {
@@ -74,6 +76,7 @@ export function useVoiceCall({ notify }) {
     SetVoicePresence(false).catch((err) => console.error('SetVoicePresence:', err));
     setActive(false);
     setRoomId('');
+    setModeration({ muted: false, deafened: false });
     playLocalSound(voiceLeaveSound);
   }, [mic]);
 
@@ -87,6 +90,10 @@ export function useVoiceCall({ notify }) {
   };
 
   const toggleDeafen = () => setDeafened((current) => !current);
+  const applyModeration = useCallback((action, space, adminMuted, adminDeafened) => {
+    setModeration({ muted: adminMuted, deafened: adminDeafened });
+    if (action === 'move') setRoomId(space);
+  }, []);
 
   const changeDevice = useCallback(
     async (id) => {
@@ -107,8 +114,10 @@ export function useVoiceCall({ notify }) {
     joining,
     muted,
     deafened,
+    moderation,
+    applyModeration,
     automaticPresence: active && (deafened ? 'busy' : muted && away ? 'away' : null),
-    speaking: active && !muted && speakers.has('self'),
+    speaking: active && !effectiveMuted && speakers.has('self'),
     remoteSpeakers: playback.speakers,
     remoteSpeaking: active && playback.speakers.size > 0,
     devices: devices.devices,

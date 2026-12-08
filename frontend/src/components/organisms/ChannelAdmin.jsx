@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Input } from '../atoms';
-import { AnchoredPopover } from '../atoms/AnchoredPopover';
+
 import { AdminAccess, AdminCollection, ChannelIdentityEditor } from './ChannelAdminEditors';
 import { CreateVoiceRoom } from './CreateVoiceRoom';
 import { newPreviewItem, textPresets } from './channelAdminPreview';
-import { PeerAvatar } from './FriendsView';
+
 
 const sections = {
   general: 'Información general',
@@ -17,43 +17,6 @@ const sections = {
   activity: 'Registro de actividad',
 };
 const memberSections = ['general', 'voice', 'text'];
-
-const exampleMembers = [
-  { code: 'demo-tammy', name: 'Tammy', online: true, example: true },
-  { code: 'demo-byduin', name: 'Byduin', online: false, example: true },
-];
-
-function MembersEditor({ users, roles, assignments, editable, onAssign }) {
-  return (
-    <ul className="channel-admin__list">
-      {users.map((user) => {
-        const fallbackRole = user.example ? (user.online ? 'admin' : 'moderator') : 'member';
-        const roleId = user.self ? 'owner' : (assignments[user.code] ?? fallbackRole);
-        const role = roles.find(({ id }) => id === roleId) ?? roles.find(({ id }) => id === 'member');
-        return (
-          <li className="channel-admin__row" key={user.code}>
-            <div className="channel-admin__member">
-              <PeerAvatar user={user} />
-              <div><strong>{user.name}</strong><small style={{ color: role.color }}>{role.name}{user.example ? ' · Ejemplo' : ''}</small></div>
-            </div>
-            {editable && !user.self && (
-              <AnchoredPopover label={`Administrar a ${user.name}`} trigger="⋮">
-                {(close) => <>
-                <label>Asignar rol
-                  <select className="select" value={role.id} onChange={(event) => { onAssign(user, event.target.value); close(); }}>
-                    {roles.filter(({ id }) => id !== 'owner').map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
-                  </select>
-                </label>
-                <Button size="sm" variant="ghost" disabled={role.id === 'member'} onClick={() => { onAssign(user, 'member'); close(); }}>Retirar rol</Button>
-                </>}
-              </AnchoredPopover>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
 
 function InvitationsEditor({ code, invites, editable, onCopyCode, onChange }) {
   return (
@@ -110,7 +73,7 @@ function CreateTextChannel({ onClose, onCreate }) {
   return (
     <dialog ref={dialog} className="channel-admin create-voice create-voice--text" aria-labelledby="create-text-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
       <header className="channel-admin__header">
-        <div><h2 id="create-text-title">Nuevo canal de texto</h2><p>Vista de prueba del canal personal</p></div>
+        <div><h2 id="create-text-title">Nuevo canal de texto</h2><p>Guardado en este equipo</p></div>
         <Button size="sm" variant="ghost" aria-label="Cerrar" onClick={onClose}>✕</Button>
       </header>
       <form className="create-voice__form" onSubmit={(event) => {
@@ -146,7 +109,7 @@ function CreateTextChannel({ onClose, onCreate }) {
   );
 }
 
-export function ChannelAdmin({ section, onSectionChange, code, invitationCode, channel, users, ownerName, voiceCounts, onSave, onPickIcon, onCopyCode, preview, setPreview }) {
+export function ChannelAdmin({ section, editItem, membersPanel, onSectionChange, code, invitationCode, channel, users, ownerName, voiceCounts, onSave, onPickIcon, onCopyCode, preview, setPreview, saveTextChats }) {
   const dialog = useRef(null);
   const [viewAs, setViewAs] = useState('owner');
   const creatingVoice = section === 'voice-create';
@@ -164,9 +127,12 @@ export function ChannelAdmin({ section, onSectionChange, code, invitationCode, c
     }
   }, [open]);
 
-  const update = (key, value, action) => {
+  const update = async (key, value, action) => {
+    const items = typeof value === 'function' && key === 'text' ? value(preview.text) : value;
+    if (key === 'text' && !(await saveTextChats(items))) return false;
     const entry = { id: crypto.randomUUID(), actor: owner.name, action, time: new Date().toLocaleString() };
-    setPreview((current) => ({ ...current, [key]: typeof value === 'function' ? value(current[key]) : value, activity: [entry, ...current.activity] }));
+    setPreview((current) => ({ ...current, [key]: typeof items === 'function' ? items(current[key]) : items, activity: [entry, ...current.activity] }));
+    return true;
   };
 
   let content;
@@ -192,12 +158,9 @@ export function ChannelAdmin({ section, onSectionChange, code, invitationCode, c
       </div>
     );
   } else if (section === 'voice' || section === 'text' || section === 'roles') {
-    content = <AdminCollection key={`${section}-${viewAs}`} kind={section} items={preview[section]} roles={preview.roles} voiceCounts={voiceCounts} editable={editable} onChange={(items, action) => update(section, items, action)} />;
+    content = <AdminCollection key={`${section}-${viewAs}`} kind={section} editItem={editable ? editItem : undefined} items={preview[section]} roles={preview.roles} voiceCounts={voiceCounts} editable={editable} onChange={(items, action) => update(section, items, action)} />;
   } else if (section === 'members') {
-    const peers = users.filter((user) => !user.self && user.code);
-    content = <MembersEditor users={[owner, ...(peers.length ? peers : exampleMembers)]} roles={preview.roles} assignments={preview.assignments} editable={editable} onAssign={(user, roleId) => {
-      update('assignments', { ...preview.assignments, [user.code]: roleId }, `Asignó ${preview.roles.find(({ id }) => id === roleId).name} a ${user.name}`);
-    }} />;
+    content = editable ? membersPanel : null;
   } else if (section === 'invitations') {
     content = <InvitationsEditor code={invitationCode} invites={preview.invites} editable={editable} onCopyCode={onCopyCode} onChange={(items, action) => update('invites', items, action)} />;
   } else if (section === 'privacy') {
@@ -216,9 +179,8 @@ export function ChannelAdmin({ section, onSectionChange, code, invitationCode, c
       update('voice', (rooms) => [...rooms, room], `Creó sala de voz: ${room.name}`);
       onSectionChange(null);
     }} />}
-    {creatingText && <CreateTextChannel onClose={() => onSectionChange(null)} onCreate={(room) => {
-      update('text', (rooms) => [...rooms, room], `Creó canal de texto: ${room.name}`);
-      onSectionChange(null);
+    {creatingText && <CreateTextChannel onClose={() => onSectionChange(null)} onCreate={async (room) => {
+      if (await update('text', (rooms) => [...rooms, room], `Creó canal de texto: ${room.name}`)) onSectionChange(null);
     }} />}
     <dialog ref={dialog} className="channel-admin" aria-labelledby="channel-admin-title" onCancel={(event) => {
       event.preventDefault();
@@ -249,7 +211,7 @@ export function ChannelAdmin({ section, onSectionChange, code, invitationCode, c
                 {section === 'general' && editable
                   ? 'El nombre, la descripción y la imagen se guardan en tu canal personal.'
                   : section === 'voice'
-                    ? 'Las salas nuevas se publican durante la sesión. Las salas de ejemplo sirven para probar el panel.'
+                    ? 'Los canales de voz que crees se publican durante la sesión.'
                     : 'Vista de prueba. Los cambios simulados duran esta sesión y no afectan las conexiones.'}
                 {!editable && ' Estás viendo el panel en modo de solo lectura.'}
               </p>

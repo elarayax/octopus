@@ -81,14 +81,9 @@
   margin-bottom: var(--space-2);
 }
 
-.channel-admin__body nav button {
+.channel-admin__body nav .btn--ghost {
   justify-content: flex-start;
   text-align: left;
-}
-
-.channel-admin__body nav [aria-current] {
-  background: var(--color-surface-voice-active);
-  color: var(--color-success-soft);
 }
 
 .channel-admin__content > * + * {
@@ -138,6 +133,31 @@
   padding: 0;
   list-style: none;
 }
+
+.channel-admin__drag-room { cursor: grab; }
+.channel-admin__drag-room:active { cursor: grabbing; }
+.channel-admin__drag-preview {
+  position: fixed;
+  z-index: 2;
+  box-sizing: border-box;
+  margin: 0;
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-floating);
+  pointer-events: none;
+}
+.channel-admin__list--reorderable { padding-block: var(--space-3); }
+.channel-admin__list--reorderable > li { position: relative; }
+.channel-admin__list--reorderable > li[data-insert]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-text-muted);
+  pointer-events: none;
+}
+.channel-admin__list--reorderable > li[data-insert="before"]::after { top: -3px; }
+.channel-admin__list--reorderable > li[data-insert="after"]::after { bottom: -3px; }
 
 .channel-admin__row {
   flex-wrap: wrap;
@@ -307,10 +327,8 @@
 .create-voice__steps { padding-bottom: 0; }
 .create-voice__steps .btn { min-height: var(--control-size); }
 
-.create-voice__steps button[aria-pressed='true'],
 .create-voice__visibility:has(:checked) {
-  background: var(--color-surface-voice-active);
-  border-color: var(--color-info);
+  background: var(--color-surface-card);
 }
 
 .create-voice__body {
@@ -345,7 +363,6 @@
   display: flex;
   align-items: start;
   padding: var(--space-2);
-  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   cursor: pointer;
 }
@@ -445,7 +462,6 @@
   gap: var(--space-1);
 }
 .create-voice__icon-grid .btn { font-size: 1rem; }
-.create-voice__icon-grid .btn[aria-pressed='true'] { background: var(--color-surface-voice-active); border-color: var(--color-info); }
 .voice-room-row__access {
   flex: none;
   width: 15px;
@@ -462,7 +478,6 @@
 }
 .create-voice__visibility:focus-within { outline: 2px solid var(--color-info); outline-offset: 2px; }
 .create-voice__visibility svg { flex: 0 0 20px; height: 20px; }
-.create-voice__visibility:has(:checked) svg { color: var(--color-info); }
 .create-voice__visibility > span { min-width: 0; }
 
 .channel-admin label.create-voice__permission {

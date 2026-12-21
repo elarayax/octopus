@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Input } from '../atoms';
+import { VoiceRoomMemberAccess } from './VoiceRoomMemberAccess';
 import { AnchoredPopover } from '../atoms/AnchoredPopover';
 import { accessModes, maxVoiceParticipants, newPreviewItem, permissionGroups, textPresets } from './channelAdminPreview';
 
@@ -81,17 +82,27 @@ export function ChannelIdentityEditor({ channel, code, onSave, onPickIcon }) {
 
 const itemNames = { voice: 'sala de voz', text: 'canal de texto', roles: 'rol' };
 
-export function AdminCollection({ kind, items, roles, voiceCounts, editable, onChange, editItem }) {
-  const [draft, setDraft] = useState(() => items.find(({ id }) => id === editItem) ?? null);
+function editDraft(item) {
+  return item?.access === 'Oculto' ? { ...item, access: 'Privado' } : item;
+}
+
+export function AdminCollection({ kind, items, roles, members, voiceCounts, editable, onChange, editItem }) {
+  const [draft, setDraft] = useState(() => editDraft(items.find(({ id }) => id === editItem) ?? null));
   const [removing, setRemoving] = useState(null);
   const [overrideRole, setOverrideRole] = useState('');
+  const [dragging, setDragging] = useState(null);
+  const [dropTarget, setDropTarget] = useState(null);
+  const removeDragPreview = useRef(null);
   const itemName = itemNames[kind];
   const isRole = kind === 'roles';
   const isVoice = kind === 'voice';
+  const canDrag = editable && !isRole && items.length > 1;
   const editsGeneralChat = draft?.id === 'text-general';
   const groups = isRole ? permissionGroups : isVoice ? { Voz: permissionGroups.Voz } : { Texto: permissionGroups.Texto };
   const patch = (key, value) => setDraft((current) => ({ ...current, [key]: value }));
-  const allowedItems = editable || isRole ? items : items.filter((item) => item.access !== 'Oculto');
+  const allowedItems = editable || isRole ? items : items.filter(({ access }) =>
+    access !== 'Oculto' && access !== 'Privado'
+  );
 
   const move = (index, direction) => {
     const next = [...items];
@@ -100,24 +111,103 @@ export function AdminCollection({ kind, items, roles, voiceCounts, editable, onC
     onChange(next, `Reordenó ${itemName}: ${next[target].name}`);
   };
 
+  useEffect(() => () => removeDragPreview.current?.(), []);
+
+  const startDrag = (event, id) => {
+    const row = event.currentTarget;
+    const bounds = row.getBoundingClientRect();
+    const offsetX = event.clientX - bounds.left;
+    const offsetY = event.clientY - bounds.top;
+    const preview = row.cloneNode(true);
+    preview.classList.add('channel-admin__drag-preview');
+    preview.setAttribute('aria-hidden', 'true');
+    preview.inert = true;
+    preview.style.width = `${bounds.width}px`;
+    const position = ({ clientX, clientY }) => {
+      preview.style.left = `${clientX - offsetX}px`;
+      preview.style.top = `${clientY - offsetY}px`;
+    };
+    position(event);
+    (row.closest('dialog') ?? document.body).append(preview);
+    document.addEventListener('dragover', position, true);
+    removeDragPreview.current = () => {
+      document.removeEventListener('dragover', position, true);
+      preview.remove();
+    };
+
+    const transparentImage = document.createElement('canvas');
+    transparentImage.width = transparentImage.height = 1;
+    event.dataTransfer.setDragImage(transparentImage, 0, 0);
+    event.dataTransfer.setData('text/plain', id);
+    event.dataTransfer.effectAllowed = 'move';
+    setDragging(id);
+  };
+
+  const clearDrag = () => {
+    removeDragPreview.current?.();
+    removeDragPreview.current = null;
+    setDragging(null);
+    setDropTarget(null);
+  };
+
+  const insertionIndex = (event) => {
+    const rows = Array.from(event.currentTarget.children);
+    const nextRow = rows.findIndex((row) => {
+      const { top, height } = row.getBoundingClientRect();
+      return event.clientY < top + height / 2;
+    });
+    return nextRow < 0 ? rows.length : nextRow;
+  };
+
+  const dropAt = (event) => {
+    if (!dragging) return;
+    event.preventDefault();
+    const insertion = insertionIndex(event);
+    clearDrag();
+    const origin = items.findIndex(({ id }) => id === dragging);
+    const target = insertion > origin ? insertion - 1 : insertion;
+    if (origin < 0 || origin === target) return;
+    const next = [...items];
+    const [item] = next.splice(origin, 1);
+    next.splice(target, 0, item);
+    onChange(next, `Reordenó ${itemName}: ${item.name}`);
+  };
+
   return (
     <div className="channel-admin__stack">
       {editable && <Button size="sm" variant="secondary" onClick={() => { setOverrideRole(''); setDraft(newPreviewItem(kind)); }}>+ Crear {itemName}</Button>}
       {allowedItems.length === 0 && <p className="workspace-hint">No hay elementos disponibles.</p>}
-      <ul className="channel-admin__list">
+      <ul className={canDrag ? 'channel-admin__list channel-admin__list--reorderable' : 'channel-admin__list'}
+        onDragOver={canDrag ? (event) => {
+          if (!dragging) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          setDropTarget(insertionIndex(event));
+        } : undefined}
+        onDragLeave={canDrag ? (event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setDropTarget(null);
+        } : undefined}
+        onDrop={canDrag ? dropAt : undefined}>
         {allowedItems.map((item, index) => (
-          <li key={item.id}>
-            <div className="channel-admin__row">
+          <li key={item.id} data-insert={dragging && dropTarget === index ? 'before' :
+            dragging && dropTarget === allowedItems.length && index === allowedItems.length - 1 ? 'after' : undefined}>
+            <div className={canDrag ? 'channel-admin__row channel-admin__drag-room' : 'channel-admin__row'}
+              draggable={canDrag}
+              title={canDrag ? 'Arrastra para reordenar' : undefined}
+              onDragStart={canDrag ? (event) => startDrag(event, item.id) : undefined}
+              onDragEnd={canDrag ? clearDrag : undefined}>
               <div>
                 <strong style={isRole ? { color: item.color } : undefined}>{!isRole && (item.access === 'Privado' || item.access === 'Oculto') && <span aria-label="Acceso restringido">🔒 </span>}{item.name}</strong>
-                <small>{isRole ? `Posición ${index + 1}` : isVoice ? `${voiceCounts[item.id] ?? 0}/${item.limit} usuarios · ${item.access}` : `${item.type} · ${item.access}`}</small>
+                <small>{isRole ? `Posición ${index + 1}` : isVoice ? `${voiceCounts[item.id] ?? 0}/${item.limit} usuarios · ${editDraft(item).access}` : `${item.type} · ${editDraft(item).access}`}</small>
               </div>
               {editable && (isRole ? item.id !== 'owner' : item.quickCreated || item.id === 'text-general') && (
                 <AnchoredPopover label={`Acciones para ${item.name}`} trigger="⋮">
                   {(close) => <>
-                    <Button size="sm" variant="ghost" onClick={() => { close(); setOverrideRole(''); setDraft({ ...item }); }}>Editar</Button>
-                    <Button size="sm" variant="ghost" disabled={index === 0 || (isRole && index === 1)} onClick={() => { close(); move(index, -1); }}>Subir</Button>
-                    <Button size="sm" variant="ghost" disabled={index === items.length - 1} onClick={() => { close(); move(index, 1); }}>Bajar</Button>
+                    <Button size="sm" variant="ghost" onClick={() => { close(); setOverrideRole(''); setDraft(editDraft(item)); }}>Editar</Button>
+                    {isRole && <>
+                      <Button size="sm" variant="ghost" disabled={index <= 1} onClick={() => { close(); move(index, -1); }}>Subir</Button>
+                      <Button size="sm" variant="ghost" disabled={index === items.length - 1} onClick={() => { close(); move(index, 1); }}>Bajar</Button>
+                    </>}
                     {item.id !== 'member' && item.id !== 'text-general' && <Button className="anchored-popover__destructive" size="sm" variant="ghost" disabled={isVoice && voiceCounts[item.id] > 0} onClick={() => { close(); setRemoving(item); }}>Eliminar</Button>}
                   </>}
                 </AnchoredPopover>
@@ -147,7 +237,7 @@ export function AdminCollection({ kind, items, roles, voiceCounts, editable, onC
           if (saved !== false) setDraft(null);
         }}>
           <label>Nombre<Input autoFocus={Boolean(editItem)} value={draft.name} onChange={(event) => patch('name', event.target.value)} required /></label>
-          <label>Descripción<Input value={draft.description} onChange={(event) => patch('description', event.target.value)} /></label>
+          {isRole && <label>Descripción<Input value={draft.description} onChange={(event) => patch('description', event.target.value)} /></label>}
           {!editsGeneralChat && (isRole ? (
             <label>Color <input type="color" value={draft.color} onChange={(event) => patch('color', event.target.value)} /><strong style={{ color: draft.color }}>Usuario · {draft.name || 'Rol'}</strong></label>
           ) : (
@@ -161,7 +251,16 @@ export function AdminCollection({ kind, items, roles, voiceCounts, editable, onC
                 }}>{Object.keys(textPresets).map((type) => <option key={type}>{type}</option>)}</select></label>
               )}
               <label>Visibilidad y acceso <AdminAccess value={draft.access} onChange={(value) => patch('access', value)} /></label>
-              <label>IDs autorizados <Input value={draft.users} onChange={(event) => patch('users', event.target.value)} placeholder="Separados por comas" /></label>
+              {draft.access !== 'Público' && (
+                <>
+                  <p className="workspace-hint">{draft.access === 'Visible con acceso restringido'
+                    ? 'Todos los miembros pueden verlo en la lista. Solo los miembros con acceso pueden entrar.'
+                    : 'Solo el propietario y los miembros con acceso pueden verlo y entrar.'}</p>
+                  {!isVoice && <p className="workspace-hint">La selección se guarda localmente. Los chats de texto adicionales aún no se comparten entre participantes.</p>}
+                  <VoiceRoomMemberAccess key={draft.id} members={members} allowed={(draft.users || '').split(',').map((code) => code.trim()).filter(Boolean)}
+                    onChange={(codes) => patch('users', codes.join(', '))} />
+                </>
+              )}
               <fieldset className="channel-admin__fieldset">
                 <legend>Roles autorizados</legend>
                 {roles.filter(({ id }) => id !== 'owner').map((role) => (

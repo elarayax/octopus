@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import octopusLogo from '../../assets/images/octopus-logo.png';
 import { Button } from '../atoms';
 import { AnchoredPopover } from '../atoms/AnchoredPopover';
 import { friendsIcon, messagesIcon, voiceVisibilityIcons } from '../atoms/navigationIcons';
-import { FriendsSidebar, FriendsWorkspace } from '../organisms/FriendsView';
+import { friendIdentity, FriendsSidebar, FriendsWorkspace, PeerAvatar } from '../organisms/FriendsView';
+import { ListFriendContacts, SetFriendContact } from '../../../wailsjs/go/main/App';
+import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { TextRoomIcon } from '../organisms/ChannelChatWorkspace';
-import { DirectMessageHeader, DirectMessageWorkspace, DirectMessagesSidebar, DirectSharedItems } from '../organisms/DirectMessagesView';
+import { DirectMessageHeader, DirectMessageWorkspace, DirectMessagesSidebar, DirectSharedItems, useDirectMessages } from '../organisms/DirectMessagesView';
 import { ProfileHeader, ProfileSidebar, ProfileWorkspace } from '../organisms/ProfileView';
 
 const navigation = [
@@ -17,18 +20,59 @@ const navigation = [
   { id: 'settings', label: 'Configuración', icon: 'm10 3-.6 2.5-1.8 1-2.5-.8-2 3.4L5 11v2l-1.9 1.9 2 3.4 2.5-.8 1.8 1L10 21h4l.6-2.5 1.8-1 2.5.8 2-3.4L19 13v-2l1.9-1.9-2-3.4-2.5.8-1.8-1L14 3h-4Zm5 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z' },
 ];
 
-export function MainLayout({ layout, header, status, panels, chat, friends, profileView, voiceRooms, selectedVoiceRoom, onSelectVoiceRoom, voiceDock, leaveChannel, onManageChannel, textRooms, selectedChat, onSelectTextChat, onReloadMods, onOpenMods }) {
+function ChannelContextSummary({ voiceCount, chatCount, activeMembers }) {
+  const sections = [
+    { id: 'voice', label: 'Voz', count: voiceCount, icon: 'M3 9v6h4l5 4V5L7 9H3Zm13 0a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12' },
+    { id: 'chat', label: 'Chat', count: chatCount, icon: 'm10 3-4 18m12-18-4 18M4 9h17M3 15h17' },
+    { id: 'users', label: 'Activos', count: activeMembers?.length, icon: friendsIcon },
+  ];
+  return (
+    <div className="channel-context__summary">
+      {sections.filter(({ count }) => count != null).map(({ id, label, count, icon }) => (
+        <div key={id} className={`channel-context__metric channel-context__metric--${id}`}>
+          <span className="channel-context__metric-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
+            <span className="channel-context__badge">{count}</span>
+          </span>
+          <span className="channel-context__metric-label">{label}</span>
+          {id === 'users' && activeMembers.length > 0 && (
+            <div className="channel-context__avatars" aria-hidden="true">
+              {activeMembers.slice(0, 3).map((user) => (
+                <PeerAvatar key={user.code || (user.self ? 'self' : user.name)} user={user} />
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function MainLayout({ layout, header, status, panels, chat, friends, profileView, voiceRooms, selectedVoiceRoom, onSelectVoiceRoom, voiceDock, leaveChannel, onManageChannel, textRooms, selectedChat, onSelectTextChat, activeMembers, onReloadMods, onOpenMods }) {
   const { sidebarPosition = 'left', panels: enabled = {} } = layout;
   const [section, setSection] = useState('channels');
-  const [railExpanded, setRailExpanded] = useState(false);
   const [contextPinned, setContextPinned] = useState(false);
-  const [contextHovered, setContextHovered] = useState(false);
-  const [contextPeek, setContextPeek] = useState(false);
-  const contextToggle = useRef(null);
-  const contextOpen = contextPinned || contextHovered || contextPeek;
   const [friendSearch, setFriendSearch] = useState('');
   const [directSearch, setDirectSearch] = useState('');
   const [directCode, setDirectCode] = useState('');
+  const [friendContacts, setFriendContacts] = useState([]);
+  const [requestError, setRequestError] = useState('');
+  useEffect(() => {
+    let current = true;
+    let revision = 0;
+    const refresh = async () => {
+      const requested = ++revision;
+      try {
+        const contacts = await ListFriendContacts();
+        if (current && requested === revision) setFriendContacts(contacts ?? []);
+      } catch (error) {
+        if (current && requested === revision) setRequestError(String(error));
+      }
+    };
+    const unsubscribe = EventsOn('direct_messages_changed', refresh);
+    refresh();
+    return () => { current = false; unsubscribe(); };
+  }, []);
   const [channelToLeave, setChannelToLeave] = useState(null);
   const [leaving, setLeaving] = useState(false);
   const leaveDialog = useRef(null);
@@ -45,12 +89,8 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
   const friendsOpen = section === 'friends';
   const directOpen = section === 'direct';
   const profileOpen = section === 'profile';
-  const showChannel = !friendsOpen && !directOpen && !profileOpen;
-  useEffect(() => {
-    if (showChannel) return;
-    setContextHovered(false);
-    setContextPeek(false);
-  }, [showChannel]);
+  const modsOpen = section === 'mods';
+  const showChannel = !friendsOpen && !directOpen && !profileOpen && !modsOpen;
   const voicePanel = panel('voice');
   const hasVoice = Boolean(voicePanel);
   const hasSplit = hasVoice && Boolean(selectedChat);
@@ -70,39 +110,65 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
   const resizeVoice = (height) => {
     if (splitHeight > 0) setVoiceRatio(clampVoiceHeight(height) / splitHeight);
   };
-  const directPeers = directOpen ? friends.filter((user) => !user.self && user.code) : [];
+  const contactsByCode = new Map(friendContacts.map((contact) => [contact.code, contact]));
+  const ownCode = profileView.code;
+  const allFriends = friends.filter((user) => user.self || !ownCode || user.code !== ownCode)
+    .map((user) => ({ ...user, status: contactsByCode.get(user.code)?.status }));
+  const knownCodes = new Set(friends.map(({ code }) => code));
+  allFriends.push(...friendContacts.filter(({ code }) => code !== ownCode && !knownCodes.has(code)));
+  const incoming = allFriends.filter(({ status }) => status === 'incoming');
+  const pending = allFriends.filter(({ status }) => status === 'incoming' || status === 'outgoing');
+  const directPeers = directOpen ? allFriends.filter((user) => !user.self && user.code &&
+    user.status !== 'blocked' && (knownCodes.has(user.code) || user.status === 'accepted')) : [];
   const directPeer = directPeers.find((user) => user.code === directCode) ?? directPeers[0];
+  const { messages: directMessages, unread: directUnread, error: directError } = useDirectMessages(directPeer?.code);
+  const unreadTotal = Object.entries(directUnread).reduce((count, [code, pending]) =>
+    count + (code === directPeer?.code || contactsByCode.get(code)?.status === 'blocked' ? 0 : pending), incoming.length);
   const friendTerm = friendSearch.trim().toLowerCase();
-  const visibleFriends = friends.filter(({ name, code }) =>
-    !friendTerm || [name, code].some((value) => value?.toLowerCase().includes(friendTerm))
-  );
+  const visibleFriends = allFriends.filter((user) => (user.self || user.code) &&
+    user.status !== 'removed' && friendIdentity(user).toLowerCase().includes(friendTerm));
   const openDirect = (code) => {
     setDirectSearch('');
     setDirectCode(code);
     setSection('direct');
   };
-  const renderChannelMenu = (sectionName, room) => onManageChannel && (
-    <AnchoredPopover label={`Opciones de ${room.name}`} trigger="⋮" triggerClassName="context-icon-button" className="member-menu">
-      {(close) => <Button variant="ghost" size="sm" onClick={() => { close(); onManageChannel(sectionName, room.id); }}>Editar y configurar</Button>}
+  const renderChannelMenu = (sectionName, room) => {
+    const canEdit = Boolean(onManageChannel && room.id);
+    const voice = sectionName === 'voice';
+    const canOpen = !voice || !room.locked;
+    if (!canEdit && !canOpen) return null;
+    return (
+      <AnchoredPopover label={`Opciones de ${room.name}`} trigger={canEdit ? '⋮' : undefined}
+        triggerClassName="context-icon-button" className="member-menu" contextTarget=".context-room">
+        {(close) => <>
+          {canOpen && <Button variant="ghost" size="sm" onClick={() => {
+            close();
+            if (voice) onSelectVoiceRoom(room);
+            else onSelectTextChat(room.id);
+          }}>{voice ? 'Seleccionar sala' : 'Abrir chat'}</Button>}
+          {canEdit && <Button variant="ghost" size="sm" onClick={() => {
+            close();
+            onManageChannel(sectionName, room.id);
+          }}>Editar y configurar</Button>}
+        </>}
+      </AnchoredPopover>
+    );
+  };
+  const renderSectionMenu = (label, actions, contextTarget) => onManageChannel && (
+    <AnchoredPopover label={label} className="member-menu" contextTarget={contextTarget}>
+      {(close) => actions.map(([id, title]) => (
+        <Button key={id} variant="ghost" size="sm" onClick={() => { close(); onManageChannel(id); }}>{title}</Button>
+      ))}
     </AnchoredPopover>
   );
 
   return (
-    <div className={`main-layout main-layout--sidebar-${sidebarPosition}`} data-rail-expanded={railExpanded} data-section={section} data-context-mode={showChannel ? (contextPinned ? 'pinned' : 'peek') : undefined}>
-      <nav className="main-layout__rail" aria-label="Navegación principal" data-expanded={railExpanded}>
+    <div className={`main-layout main-layout--sidebar-${sidebarPosition}`} data-section={section} data-context-mode={showChannel ? (contextPinned ? 'pinned' : 'peek') : undefined}>
+      <nav className="main-layout__rail" aria-label="Navegación principal">
         <div className="rail-brand">
-          <button
-            className="rail-brand__toggle"
-            type="button"
-            aria-label={railExpanded ? 'Contraer navegación de Octopus' : 'Expandir navegación de Octopus'}
-            aria-expanded={railExpanded}
-            onClick={() => setRailExpanded((expanded) => !expanded)}
-          >
-            <span className="main-layout__logo" aria-hidden="true">🐙</span>
-            <svg viewBox="0 0 12 12" aria-hidden="true">
-              <path d="m4 2 4 4-4 4" />
-            </svg>
-          </button>
+          <span className="main-layout__logo">
+            <img src={octopusLogo} alt="Octopus" />
+          </span>
           <span className="rail-brand__name" aria-hidden="true">Octopus</span>
         </div>
         {navigation.map(({ id, label, icon }) => (
@@ -110,7 +176,7 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
             key={id}
             type="button"
             className={`rail-button rail-button--${id}`}
-            aria-label={label}
+            aria-label={id === 'direct' && unreadTotal ? `${label} (${unreadTotal} sin leer)` : label}
             aria-pressed={section === id}
             title={label}
             onClick={() => setSection(id)}
@@ -119,6 +185,7 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
               <path d={icon} />
             </svg>
             <span className="rail-button__label" aria-hidden="true">{label}</span>
+            {id === 'direct' && unreadTotal > 0 && <span className="direct-unread rail-button__unread" aria-hidden="true">{unreadTotal > 99 ? '99+' : unreadTotal}</span>}
           </button>
         ))}
       </nav>
@@ -128,10 +195,10 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
             {panel('channels')}
           </div>
           {directOpen && (
-            <DirectMessagesSidebar peers={directPeers} peer={directPeer} search={directSearch} onSearch={setDirectSearch} onSelect={setDirectCode} />
+            <DirectMessagesSidebar peers={directPeers} peer={directPeer} search={directSearch} onSearch={setDirectSearch} onSelect={setDirectCode} unread={directUnread} />
           )}
           {friendsOpen && (
-            <FriendsSidebar users={visibleFriends} search={friendSearch} onSearch={setFriendSearch} connection={panel('connection')} />
+            <FriendsSidebar users={visibleFriends} search={friendSearch} onSearch={setFriendSearch} pending={pending} />
           )}
           {profileOpen && <ProfileSidebar profile={profileView} contacts={friends.filter((user) => !user.self && user.code)} onNavigate={setSection} />}
           {section === 'help' && (
@@ -150,23 +217,32 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
           {section === 'settings' && <h2 className="workspace-title">Configuración</h2>}
         </div>
         {panel('nodeInfo')}
-        {enabled.voice !== false && voiceDock}
+        {!modsOpen && enabled.voice !== false && voiceDock}
       </aside>
-      <div className="main-layout__header">
+      {!modsOpen && <div className="main-layout__header">
         {friendsOpen ? (
           <div className="friends-header">
-            <h1>Red de Amigos P2P</h1>
+            <h1>Red de amigos</h1>
             <p>Contactos y conexiones directas WebRTC</p>
           </div>
         ) : directOpen ? <DirectMessageHeader peer={directPeer} /> : profileOpen ? <ProfileHeader username={profileView.username} /> : <>{header}{status}</>}
-      </div>
-      {friendsOpen && <FriendsWorkspace users={visibleFriends} />}
-      {directOpen && <DirectMessageWorkspace peer={directPeer} />}
-      {profileOpen && <ProfileWorkspace profile={profileView} />}
+      </div>}
+      {friendsOpen ? <FriendsWorkspace users={visibleFriends} onDirect={openDirect} onContactAction={SetFriendContact} ownCode={ownCode} />
+        : profileOpen ? <ProfileWorkspace profile={profileView} />
+        : directOpen ? <DirectMessageWorkspace key={directPeer?.code} peer={directPeer} messages={directMessages} historyError={directError}
+        requests={incoming} requestError={requestError} onRequestAction={async (contact, action) => {
+          setRequestError('');
+          try {
+            await SetFriendContact(contact.code, contact.name, action);
+            if (action === 'accept') openDirect(contact.code);
+          } catch (error) {
+            setRequestError(String(error));
+          }
+        }} /> : null}
       <main ref={chatArea} className="main-layout__chat" hidden={!showChannel} data-split={hasSplit} data-chat-open={Boolean(selectedChat)}
         style={hasSplit && splitHeight > 0 ? { '--voice-panel-height': `${voiceHeight}px` } : undefined}>
         {voicePanel}
-        {hasSplit && (
+        {showChannel && hasSplit && (
           <div ref={splitter} className="main-layout__splitter" role="separator" tabIndex={0}
             aria-label="Altura del área de voz" aria-orientation="horizontal" aria-controls="general-voice"
             aria-valuemin={minVoiceHeight} aria-valuemax={maxVoiceHeight} aria-valuenow={voiceHeight}
@@ -188,48 +264,33 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
             }}
           />
         )}
-        {selectedChat && chat}
+        {showChannel && selectedChat && chat}
       </main>
-      {directOpen && <DirectSharedItems />}
+      {directOpen && <DirectSharedItems key={directPeer?.code} messages={directMessages} />}
       {showChannel && (
-        <div className="channel-context" data-open={contextOpen} data-pinned={contextPinned}
-          onPointerEnter={(event) => { if (event.pointerType === 'mouse') setContextHovered(true); }}
-          onPointerLeave={(event) => {
-            if (event.pointerType !== 'mouse') return;
-            setContextHovered(false);
-            setContextPeek(false);
-          }}
-          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setContextPeek(false); }}
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape' || contextPinned || event.currentTarget.querySelector(':popover-open')) return;
-            setContextPeek(false);
-            setContextHovered(false);
-            contextToggle.current?.focus();
-          }}>
+        <div className="channel-context" data-pinned={contextPinned} tabIndex={0} aria-label="Panel del canal"
+          onContextMenu={(event) => event.preventDefault()}>
           {!contextPinned && (
-            <Button ref={contextToggle} className="channel-context__trigger" variant="ghost" size="sm" title="Panel del canal"
-              aria-label="Panel del canal" aria-controls="channel-context-panel" aria-expanded={contextOpen}
-              onClick={() => setContextPeek((open) => !open)}>
-              ‹
-            </Button>
+            <div className="channel-context__rail">
+              <ChannelContextSummary voiceCount={enabled.voice !== false ? voiceRooms.length : undefined}
+                chatCount={textRooms.length} activeMembers={enabled.users !== false ? activeMembers : undefined} />
+            </div>
           )}
           <aside className="main-layout__context channel-context__panel" id="channel-context-panel" aria-labelledby="channel-context-heading">
             <header className="channel-context__header">
               <h2 id="channel-context-heading">Configuración del canal</h2>
               <Button className="context-icon-button channel-context__pin" variant="ghost" size="sm"
                 title={contextPinned ? 'Desfijar panel' : 'Fijar panel'} aria-label="Fijar panel" aria-pressed={contextPinned}
-                onClick={(event) => {
-                  setContextPeek(contextPinned && event.detail === 0);
-                  setContextPinned((pinned) => !pinned);
-                }}>
+                onClick={() => setContextPinned((pinned) => !pinned)}>
                 <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="m11 3 6 6-3 1-2 2v3l-2 1-6-6 1-2h3l2-2zM7 13l-4 4" />
+                  <path d="M6 4h8l-1 2v3l2 2v2H5v-2l2-2V6L6 4ZM10 13v5" />
                 </svg>
               </Button>
               {onManageChannel && (
                 <Button className="context-icon-button" variant="ghost" size="sm" title="Administración del canal"
                   aria-label="Administración del canal" aria-haspopup="dialog" onClick={() => onManageChannel('general')}>⋮</Button>
               )}
+              {renderSectionMenu('Opciones del canal', [['general', 'Administración del canal']], '.channel-context__header')}
             </header>
             <div className="channel-context__body">
               {enabled.voice !== false && (
@@ -254,9 +315,10 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
                       </span>
                       <small>{room.count + room.simulatedCount}/{room.limit}</small>
                     </button>
-                    {room.id && renderChannelMenu('voice', room)}
+                    {renderChannelMenu('voice', room)}
                     </div>
                   ))}
+                  {renderSectionMenu('Opciones de voz', [['voice-create', 'Crear canal de voz'], ['voice', 'Administrar salas']], 'section')}
                 </section>
               )}
               <section className="channel-section" aria-labelledby="channel-chat-heading">
@@ -273,6 +335,7 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
                     {renderChannelMenu('text', room)}
                   </div>
                 ))}
+                {renderSectionMenu('Opciones de chats', [['text-create', 'Crear chat'], ['text', 'Administrar chats']], 'section')}
               </section>
               {enabled.users !== false && <div className="channel-section">{panels.users(openDirect)}</div>}
               {leaveChannel && (

@@ -1,5 +1,6 @@
 build/bin
 node_modules
 frontend/dist
+frontend/.env.development.local
 chat
 .DS_Store

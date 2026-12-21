@@ -181,9 +181,14 @@
   gap: 12px;
 }
 .friends-card { display: grid; gap: 12px; min-width: 0; }
+.friends-card:has(.friends-card__menu) { cursor: pointer; }
 .friends-card__heading { align-items: flex-start; }
 .friends-card .friends-identity__avatar { width: 44px; height: 44px; }
 .friends-card__menu { color: var(--color-text-muted); font-size: 1.15rem; }
+button.friends-card__menu { background: transparent; border: 0; cursor: pointer; }
+.friends-context-menu { min-width: min(208px, calc(100vw - 16px)); padding: 8px; }
+.friends-context-menu:popover-open { gap: 6px; }
+.friends-context-menu > .btn { padding-inline: 10px; white-space: normal; }
 .friends-card .friends-card__action {
   background: var(--color-surface-voice-active);
   color: var(--color-info-soft);

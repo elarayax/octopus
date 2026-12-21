@@ -83,6 +83,28 @@ CREATE TABLE IF NOT EXISTS text_chat_message (
 
 CREATE INDEX IF NOT EXISTS text_chat_message_history ON text_chat_message(channel_code, chat_id, id);
 
+CREATE TABLE IF NOT EXISTS direct_message (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    peer TEXT NOT NULL,
+    token TEXT NOT NULL,
+    own INTEGER NOT NULL,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    seen INTEGER NOT NULL DEFAULT 0,
+    sender TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(peer, own, token)
+);
+CREATE INDEX IF NOT EXISTS direct_message_history ON direct_message(peer, id);
+CREATE INDEX IF NOT EXISTS direct_message_outbox ON direct_message(peer) WHERE own = 1 AND delivered = 0;
+
+CREATE TABLE IF NOT EXISTS friend_contact (
+    peer TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    status TEXT NOT NULL
+);
+
 -- 7. Publicaciones de Foro (Posts)
 CREATE TABLE IF NOT EXISTS foro_post (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

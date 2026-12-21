@@ -20,6 +20,8 @@ type VoiceSpace struct {
 	Locked bool     `json:"locked,omitempty"`
 }
 
+const defaultVoiceCapacity = 6
+
 type voiceReservation struct {
 	channel string
 	space   string
@@ -89,7 +91,11 @@ func (a *App) sendVoiceSpaces(remoteID string) {
 	channel := a.myCode
 	ch := session.dc
 	spaces := make([]VoiceSpace, 0)
-	for _, space := range a.voiceCatalogs[channel] {
+	catalog, configured := a.voiceCatalogs[channel]
+	if !configured {
+		catalog = []VoiceSpace{{Name: "Canal de voz", Icon: "♪", Limit: defaultVoiceCapacity, Access: "Público"}}
+	}
+	for _, space := range catalog {
 		space.Locked = !space.permits(remoteID)
 		if space.Locked && (space.Access == "Oculto" || space.Access == "Privado") {
 			continue
@@ -105,7 +111,7 @@ func (a *App) sendVoiceSpaces(remoteID string) {
 }
 
 func (a *App) voiceAdmissionLocked(channel, space, code string) string {
-	limit := 6
+	limit := defaultVoiceCapacity
 	if space != "" {
 		limit = 0
 		for _, candidate := range a.voiceCatalogs[channel] {

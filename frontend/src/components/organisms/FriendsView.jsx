@@ -1,4 +1,15 @@
+import { useState } from 'react';
 import { Button, Input } from '../atoms';
+import { AnchoredPopover } from '../atoms/AnchoredPopover';
+
+export function friendTag(name) {
+  const tag = (name ?? '').trim().toLowerCase().replace(/\s+/g, '_');
+  return tag ? `#${tag}` : '';
+}
+
+export function friendIdentity({ name, code }) {
+  return `${name || 'Sin nombre'}${code ? `#${code}` : ''}`;
+}
 
 export function getPresence(user) {
   if (!user.online) return 'offline';
@@ -7,6 +18,8 @@ export function getPresence(user) {
 }
 
 const presenceLabels = { online: 'En línea', away: 'Ausente', offline: 'Desconectado' };
+const contactLabels = { incoming: 'Solicitud recibida', outgoing: 'Solicitud enviada', accepted: 'Amigo', rejected: 'Solicitud rechazada', blocked: 'Bloqueado' };
+const contactFeedback = { request: 'Solicitud en cola para entregar.', block: 'Contacto bloqueado.', remove: 'Contacto eliminado de Amigos.' };
 
 export function PeerAvatar({ user }) {
   return (
@@ -22,9 +35,8 @@ function FriendIdentity({ user, compact = false }) {
     <div className="friends-identity" data-presence={presence}>
       <PeerAvatar user={user} />
       <div className="friends-identity__text">
-        <strong>{user.name || 'Sin nombre'}</strong>
-        {!compact && <span>{presenceLabels[presence]} · {user.self ? 'Tu equipo' : 'Contacto P2P'}</span>}
-        <small>{[user.code, user.self ? 'Local' : 'P2P'].filter(Boolean).join(' · ')}</small>
+        <strong>{friendIdentity(user)}</strong>
+        {!compact && <span>{presenceLabels[presence]} · {user.self ? 'Tu equipo' : contactLabels[user.status] || 'Contacto conocido'}</span>}
       </div>
     </div>
   );
@@ -40,12 +52,13 @@ function FriendList({ users }) {
   );
 }
 
-export function FriendsSidebar({ users, search, onSearch, connection }) {
-  const connected = users.filter((user) => getPresence(user) === 'online');
+export function FriendsSidebar({ users, search, onSearch, pending = [] }) {
+  const contacts = users.filter(({ status }) => status !== 'incoming' && status !== 'outgoing');
+  const connected = contacts.filter((user) => getPresence(user) === 'online');
   const groups = [
-    { label: 'Ausentes', presence: 'away', users: users.filter((user) => getPresence(user) === 'away') },
-    { label: 'Desconectados', presence: 'offline', users: users.filter((user) => getPresence(user) === 'offline') },
-    { label: 'Solicitudes pendientes', presence: 'pending', users: [] },
+    { label: 'Ausentes', presence: 'away', users: contacts.filter((user) => getPresence(user) === 'away') },
+    { label: 'Desconectados', presence: 'offline', users: contacts.filter((user) => getPresence(user) === 'offline') },
+    { label: 'Solicitudes pendientes', presence: 'pending', users: pending },
   ];
 
   return (
@@ -72,36 +85,83 @@ export function FriendsSidebar({ users, search, onSearch, connection }) {
           {group.users.length ? <FriendList users={group.users} /> : <p className="workspace-hint">Sin resultados.</p>}
         </details>
       ))}
-      {connection && (
-        <details className="friends-group">
-          <summary>Conexión directa</summary>
-          {connection}
-        </details>
-      )}
     </section>
   );
 }
 
-export function FriendsWorkspace({ users }) {
+export function FriendsWorkspace({ users, onDirect, onContactAction, ownCode }) {
+  const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [busy, setBusy] = useState(false);
+  const term = name.trim().toLowerCase();
+  const matches = term ? users.filter((user) => !user.self &&
+    friendIdentity(user).toLowerCase().includes(term)) : users;
+  const fullIdentity = name.trim().match(/^(.+?)\s*#\s*([a-z0-9]{6})$/i);
+  const target = (code.trim() || fullIdentity?.[2] || '').toUpperCase();
+  const canRequest = !busy && /^[A-Z0-9]{6}$/.test(target) && target !== ownCode;
+  const act = async (peer, alias, action) => {
+    setBusy(true);
+    setFeedback('');
+    try {
+      await onContactAction(peer, alias, action);
+      setFeedback(contactFeedback[action]);
+    } catch (error) {
+      setFeedback(String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <main className="friends-workspace" aria-label="Red de Amigos P2P">
-      <div className="friends-request">
-        <label className="workspace-label">Nombre de usuario<Input placeholder="Ej. Valeria" /></label>
-        <label className="workspace-label">Código P2P<Input placeholder="Ej. VLR24P" /></label>
-        <Button variant="success" size="sm" disabled>Enviar solicitud</Button>
-      </div>
+    <main className="friends-workspace" aria-label="Red de amigos">
+      <form className="friends-request" onSubmit={(event) => {
+        event.preventDefault();
+        if (canRequest) void act(target, users.find((user) => user.code === target)?.name || fullIdentity?.[1] || name, 'request');
+      }}>
+        <label className="workspace-label">Nombre<Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Nombre#CÓDIGO" /></label>
+        <label className="workspace-label">Código de usuario<Input value={code} onChange={(event) => setCode(event.target.value)} placeholder="Ej. VLR24P" maxLength={6} /></label>
+        <Button type="submit" variant="success" size="sm" disabled={!canRequest}>Enviar solicitud</Button>
+      </form>
+      {feedback && <p role="status" className="workspace-hint">{feedback}</p>}
       <div className="friends-cards">
-        {users.map((user) => (
-          <article className="friends-card" key={user.self ? 'self' : user.code}>
+        {matches.map((user) => (
+          <article className="friends-card" key={user.self ? 'self' : user.code} onClick={(event) => {
+            if (event.target.closest('button, .friends-context-menu')) return;
+            event.currentTarget.querySelector('.friends-card__menu')?.click();
+          }}>
             <div className="friends-card__heading">
               <FriendIdentity user={user} />
-              <span className="friends-card__menu" aria-hidden="true">⋮</span>
+              {!user.self && user.code && <AnchoredPopover label={`Opciones de ${user.name}`} trigger="⋮"
+                triggerClassName="friends-card__menu" className="friends-context-menu" contextTarget=".friends-card" anchorContext>
+                {(close) => (
+                  <>
+                    <Button size="sm" disabled={['blocked', 'incoming', 'outgoing'].includes(user.status)} onClick={() => {
+                      close();
+                      onDirect(user.code);
+                    }}>Enviar mensaje directo</Button>
+                    <Button size="sm" onClick={() => {
+                      close();
+                      setCode(user.code);
+                      setName(user.name);
+                    }}>Usar código</Button>
+                    <Button size="sm" disabled={user.status === 'blocked' || busy} onClick={() => {
+                      close();
+                      void act(user.code, user.name, 'block');
+                    }}>Bloquear</Button>
+                    <Button size="sm" variant="danger" disabled={user.status === 'blocked' || busy} onClick={() => {
+                      close();
+                      void act(user.code, user.name, 'remove');
+                    }}>Eliminar contacto</Button>
+                  </>
+                )}
+              </AnchoredPopover>}
             </div>
-            <Button size="sm" className="friends-card__action" disabled>Enviar mensaje directo</Button>
+            {term && !user.self && user.code && <Button size="sm" onClick={() => setCode(user.code)}>Usar código {user.code}</Button>}
+            {!user.self && user.code && <Button size="sm" className="friends-card__action" disabled={['blocked', 'incoming', 'outgoing'].includes(user.status)} onClick={() => onDirect(user.code)}>Enviar mensaje directo</Button>}
           </article>
         ))}
       </div>
-      {users.length === 0 && <p className="workspace-hint">Sin coincidencias.</p>}
+      {matches.length === 0 && <p className="workspace-hint">Sin coincidencias entre tus contactos conocidos.</p>}
     </main>
   );
 }

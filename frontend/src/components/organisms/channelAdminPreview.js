@@ -1,5 +1,6 @@
-export const accessModes = ['Público', 'Privado', 'Visible con acceso restringido', 'Oculto'];
+export const accessModes = ['Público', 'Privado', 'Visible con acceso restringido'];
 export const maxVoiceParticipants = 10;
+export const defaultVoiceRoom = { id: '', name: 'Canal de voz', icon: '♪', limit: 6, access: 'Público' };
 
 export const permissionGroups = {
   General: ['Visualizar espacios', 'Administrar canal', 'Crear espacios', 'Editar espacios', 'Eliminar espacios', 'Administrar roles', 'Administrar invitaciones'],
@@ -35,7 +36,7 @@ export function initialAdminPreview() {
   const room = (kind, id, name, extra = {}) => ({ ...newPreviewItem(kind), id, name, ...extra });
   return {
     voice: [
-      room('voice', 'voice-general', 'Sala general'),
+      room('voice', 'voice-general', defaultVoiceRoom.name, { icon: defaultVoiceRoom.icon, limit: defaultVoiceRoom.limit }),
     ],
     text: [
       room('text', 'text-general', 'General'),

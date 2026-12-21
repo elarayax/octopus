@@ -731,7 +731,6 @@
 .voice-camera__menu.anchored-popover { width: min(260px, calc(100vw - 16px)); }
 .voice-camera__menu > :is(strong, p) { margin: 0; padding: 5px 8px; }
 .voice-camera__menu > .btn { width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
-.voice-camera__menu > .btn[aria-pressed='true'] { background: var(--color-surface-voice-active); }
 
 .voice-stage__avatar {
   display: grid;
@@ -926,6 +925,10 @@
 
 .voice-media .voice-stage__participant[data-video='true'] {
   width: min(100%, max(0px, calc((100cqh - 34px) * 16 / 9)), 720px);
+}
+
+.main-layout__chat[data-chat-open='false'] .voice-media .voice-stage__participant[data-media-kind='screen'] {
+  width: min(100%, max(0px, calc((100cqh - 34px) * 16 / 9)));
 }
 
 .voice-media:has(.voice-stage__participant:nth-child(2)) .voice-stage__participant[data-video='true'] {

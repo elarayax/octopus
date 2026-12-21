@@ -1,8 +1,8 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useCallback, useEffect, useRef } from 'react';
 import { useToast, useMods, useProfile, useP2P, useChat, useVoiceCall, useUsers, useChannel, useChannels } from '../hooks';
 import {
   GetLocalTextHistory, GetMemberRoles, GetTextChats, GetVoiceSpaces, ModerateMember,
-  ChangeOwnChatMessage, SaveTextChats, SendLocalChatAttachment, SendLocalText, SetChannelIconFromDialog, SetVoiceAvailability, UpdateMemberRoles, UpdateVoiceSpaces,
+  ChangeOwnChatMessage, SaveTextChats, SendLocalChatAttachment, SendLocalText, SetChannelIconFromDialog, SetFriendContact, SetVoiceAvailability, UpdateMemberRoles, UpdateVoiceSpaces,
 } from '../../wailsjs/go/main/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 import { Toast } from '../components/atoms';
@@ -13,7 +13,6 @@ import {
   UsersPanel,
   ChannelsPanel,
   NodeInfoCard,
-  ConnectionPanel,
   ChatInput,
 } from '../components/organisms';
 import { MainLayout } from '../components/templates';
@@ -21,9 +20,18 @@ import { VoiceDock } from '../components/organisms/VoiceDock';
 import { ChannelAdmin } from '../components/organisms/ChannelAdmin';
 import { ChannelChatWorkspace } from '../components/organisms/ChannelChatWorkspace';
 import { isChatImage, readChatAttachment } from '../components/organisms/chatAttachments';
-import { initialAdminPreview } from '../components/organisms/channelAdminPreview';
+import { defaultVoiceRoom as personalVoiceRoom, initialAdminPreview } from '../components/organisms/channelAdminPreview';
 import { useVideoCall } from '../hooks/useVideoCall';
 import { useScreenShare } from '../hooks/useScreenShare';
+
+const LiveKitBeta = lazy(() => import('../components/organisms/LiveKitBeta'));
+const liveKitTokenEndpoint = import.meta.env.OCTOPUS_LIVEKIT_LOCAL
+  ? '/__octopus/livekit-token'
+  : import.meta.env.VITE_OCTOPUS_LIVEKIT_TOKEN_ENDPOINT;
+
+function voiceRoomName(channelCode, roomId) {
+  return channelCode && `octopus-beta-${channelCode}-${roomId || 'general'}`;
+}
 
 const previewBots = [1, 2].map((id) => ({
   code: `voice-preview-bot-${id}`,
@@ -69,10 +77,16 @@ export default function ChatPage() {
 
   const [preferredPresence, setPreferredPresence] = useState('available');
   const [adminView, setAdminView] = useState(null);
+  const [liveKitBetaRoom, setLiveKitBetaRoom] = useState(null);
+  const [liveKitOccupancy, setLiveKitOccupancy] = useState(0);
   const [previewsByCode, setPreviewsByCode] = useState({});
   const activeCode = channels.selectedCode;
+  useEffect(() => {
+    setLiveKitBetaRoom(null);
+  }, [activeCode]);
   const ownsChannel = Boolean(activeCode && (activeCode === 'LOCAL' || activeCode === channels.personalCode));
-  const simulatedMembers = activeCode && activeCode === channels.personalCode ? previewBots : [];
+  const simulatedMembers = import.meta.env.DEV && import.meta.env.VITE_OCTOPUS_VOICE_PREVIEW_BOTS === '1' &&
+    activeCode && activeCode === channels.personalCode ? previewBots : [];
   const adminSection = adminView?.code === activeCode ? adminView.section : null;
   const setAdminSection = (section, item) => setAdminView(section ? { code: activeCode, section, item } : null);
   const [defaultPreview] = useState(initialAdminPreview);
@@ -90,7 +104,7 @@ export default function ChatPage() {
   const canAttachLocal = ['Enviar imágenes', 'Enviar GIF', 'Adjuntar archivos'].some(
     (permission) => selectedChat?.permissions.includes(permission),
   );
-  const selectTextChat = (id) => setSelectedChats((current) => ({ ...current, [activeCode]: selectedChatId === id ? null : id }));
+  const selectTextChat = (id) => setSelectedChats((current) => ({ ...current, [activeCode]: id }));
 
   useEffect(() => {
     if (!ownsChannel) return;
@@ -160,8 +174,8 @@ export default function ChatPage() {
   const [roomSelection, setRoomSelection] = useState(null);
   useEffect(() => {
     if (!ownsChannel) return;
-    const rooms = adminPreview.voice.filter((room) => room.quickCreated).map((room) => ({
-      id: room.id, name: room.name, icon: room.icon || '♪', limit: room.limit, access: room.access,
+    const rooms = adminPreview.voice.filter((room) => room.quickCreated || room.id === 'voice-general').map((room) => ({
+      id: room.id === 'voice-general' ? '' : room.id, name: room.name, icon: room.icon || '♪', limit: room.limit, access: room.access,
       users: room.users.split(',').map((code) => code.trim()).filter(Boolean),
     }));
     UpdateVoiceSpaces(activeCode, rooms).catch((err) => notify(`No se pudieron publicar las salas: ${err}`, 'error'));
@@ -176,24 +190,42 @@ export default function ChatPage() {
     const off = EventsOn('voice_spaces_updated', refresh);
     return () => { alive = false; off(); };
   }, [activeCode, ownsChannel]);
-  const voiceRooms = [
-    { id: '', name: 'Sala general', icon: '♪', limit: 6 },
-    ...(ownsChannel ? adminPreview.voice.filter((room) => room.quickCreated) : remoteRooms?.code === activeCode ? remoteRooms.rooms : []),
-  ].map((room) => ({
+  const voiceCatalog = ownsChannel
+    ? adminPreview.voice.flatMap((room) => room.id === 'voice-general' ? [{ ...room, id: '' }] : room.quickCreated ? [room] : [])
+    : remoteRooms?.code === activeCode ? remoteRooms.rooms : [];
+  const voiceRooms = voiceCatalog.map((room) => ({
     ...room,
-    count: voiceMembers.filter((user) => (user.voiceSpace || '') === room.id).length + Number(call.active && call.roomId === room.id),
+    count: liveKitBetaRoom === voiceRoomName(activeCode === 'LOCAL' ? channels.personalCode : activeCode, room.id)
+      ? liveKitOccupancy : 0,
     simulatedCount: room.id === '' ? simulatedMembers.length : 0,
   }));
-  const selectedRoom = voiceRooms.find((room) => roomSelection?.code === activeCode && room.id === roomSelection.id) ?? voiceRooms[0];
-  const activeRoom = voiceRooms.find((room) => room.id === call.roomId) ?? voiceRooms[0];
+  const defaultVoiceRoom = voiceRooms.find(({ id }) => id === '') ?? voiceRooms.find(({ locked }) => !locked)
+    ?? (ownsChannel ? personalVoiceRoom : { ...personalVoiceRoom, locked: true, name: 'Voz no disponible' });
+  const selectedRoom = voiceRooms.find((room) => roomSelection?.code === activeCode && room.id === roomSelection.id) ?? defaultVoiceRoom;
+  const betaChannelCode = activeCode === 'LOCAL' ? channels.personalCode : activeCode;
+  const betaRoomName = voiceRoomName(betaChannelCode, selectedRoom.id);
+  const liveKitOpen = Boolean(liveKitBetaRoom && liveKitBetaRoom === betaRoomName);
+  const activeRoom = voiceRooms.find((room) => room.id === call.roomId) ?? defaultVoiceRoom;
   const displayedRoom = call.active ? activeRoom : selectedRoom;
   const voiceParticipants = [
     ...(call.active ? voiceMembers.filter((user) => (user.voiceSpace || '') === call.roomId) : []),
     ...(displayedRoom.id === '' ? simulatedMembers : []),
   ];
+  const requestVoiceFriend = async (code, name) => {
+    if (code === channels.personalCode) return;
+    try {
+      await SetFriendContact(code, name, 'request');
+      notify(`Solicitud para ${name} en cola de entrega.`, 'success');
+    } catch (error) {
+      notify(String(error), 'error');
+    }
+  };
   const displayedCall = {
     ...call,
-    join: () => call.join(activeCode, selectedRoom.id),
+    join: () => {
+      if (!betaRoomName || selectedRoom.locked) return;
+      setLiveKitBetaRoom(betaRoomName);
+    },
   };
   const setAdminPreview = (update) => setPreviewsByCode((current) => ({
     ...current,
@@ -315,10 +347,11 @@ export default function ChatPage() {
           onPickAvatar: handlePickAvatar,
         }}
         voiceRooms={voiceRooms}
+        activeMembers={channelMembers.filter((user) => user.online)}
         selectedVoiceRoom={displayedRoom.id}
         onSelectVoiceRoom={(room) => {
+          if (room.id !== selectedRoom.id) setLiveKitBetaRoom(null);
           setRoomSelection({ code: activeCode, id: room.id });
-          if (call.active && call.roomId !== room.id) call.join(activeCode, room.id);
           document.getElementById('general-voice')?.focus();
         }}
         leaveChannel={channels.canLeave ? { code: channels.selectedCode, leave: channels.leave } : null}
@@ -326,9 +359,9 @@ export default function ChatPage() {
         textRooms={textRooms}
         selectedChat={selectedChat}
         onSelectTextChat={selectTextChat}
-        voiceDock={
-          <VoiceDock call={displayedCall} room={displayedRoom} video={video} screen={screen} presence={presence} onPresenceChange={setPreferredPresence} />
-        }
+        voiceDock={<VoiceDock call={displayedCall} room={displayedRoom} video={video} screen={screen} presence={presence}
+          onPresenceChange={setPreferredPresence} liveKitOpen={liveKitOpen} liveKitConnected={liveKitOccupancy > 0}
+          onCloseLiveKit={() => setLiveKitBetaRoom(null)} />}
         header={<AppHeader channel={channel} code={channels.selectedCode} />}
         onReloadMods={mods.reload}
         onOpenMods={mods.openFolder}
@@ -358,15 +391,25 @@ export default function ChatPage() {
               onConnect={channels.connectTo}
             />
           ),
-          voice: (
-            <VoicePanel call={displayedCall} room={displayedRoom} profile={profile} participants={voiceParticipants} presence={presence} video={video} screen={screen} />
+          voice: liveKitOpen ? (
+            <Suspense fallback={<p role="status">Cargando sala de voz…</p>}>
+              <LiveKitBeta key={liveKitBetaRoom} tokenEndpoint={liveKitTokenEndpoint} roomName={liveKitBetaRoom}
+                channelCode={betaChannelCode} personal={betaChannelCode === channels.personalCode}
+                voiceRoom={selectedRoom} profile={profile} presence={presence}
+                audioPrefs={displayedCall}
+                simulatedParticipants={voiceParticipants.filter(({ simulated }) => simulated)}
+                onClose={() => setLiveKitBetaRoom(null)} onOccupancy={setLiveKitOccupancy} onFriendRequest={requestVoiceFriend} />
+            </Suspense>
+          ) : (
+            <VoicePanel call={displayedCall} room={displayedRoom} profile={profile} participants={voiceParticipants} presence={presence} video={video} screen={screen}
+              onFriendRequest={requestVoiceFriend} />
           ),
           users: (onDirect) => <UsersPanel {...memberPanel} users={[...channelMembers, ...simulatedMembers]} onDirect={onDirect} onManage={ownsChannel ? () => setAdminSection('members') : undefined} />,
-          connection: <ConnectionPanel connect={p2p.connect} />,
           nodeInfo: <NodeInfoCard code={channels.personalCode} onCopy={copyId} />,
         }}
         chat={selectedChat && (
-          <ChannelChatWorkspace key={`${activeCode}:${selectedChat.id}`} room={selectedChat} messages={localChatId
+          <ChannelChatWorkspace key={`${activeCode}:${selectedChat.id}`} room={selectedChat}
+            onCloseChat={() => selectTextChat(null)} messages={localChatId
               ? localHistory?.channel === activeCode && localHistory.id === localChatId ? localHistory.messages : []
               : chat.messages} avatars={users.avatarByName} rolesByName={rolesByName} onChangeMessage={changeOwnMessage}
             onSendAttachment={localChatId ? (canAttachLocal ? sendLocalAttachment : undefined) : chat.sendAttachment}>

@@ -107,7 +107,8 @@ func (a *App) initDB() error {
 	_, _ = db.Exec(`ALTER TABLE mensaje ADD COLUMN local_deleted INTEGER NOT NULL DEFAULT 0`)
 
 	// Migración: crear canal por defecto para los mensajes existentes
-	_, _ = db.Exec(`INSERT INTO canal (id, codigo, nombre) VALUES (1, 'LOCAL', 'Canal local') ON CONFLICT(id) DO NOTHING`)
+	_, _ = db.Exec(`INSERT INTO canal (id, codigo, nombre, subtitulo, icono) VALUES (1, 'LOCAL', ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+		personalChannelName, personalChannelSubtitle, personalChannelIcon)
 
 	// Restaurar el último canal activo
 	var lastCanalID int

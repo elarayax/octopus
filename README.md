@@ -39,6 +39,9 @@ estudiar el código: **qué hace cada método y por qué la lógica está escrit
 | [docs/10-frontend.md](docs/10-frontend.md) | El puente Go ↔ React y los hooks |
 | [docs/11-bugs-corregidos.md](docs/11-bugs-corregidos.md) | Errores reales encontrados y por qué se rompían |
 | [docs/12-canales-y-notificaciones.md](docs/12-canales-y-notificaciones.md) | Selección y conexión de canales, reintentos y sonidos |
+| [docs/13-chat-e-historial.md](docs/13-chat-e-historial.md) | Mensajes, búsqueda, adjuntos e historial compartido |
+| [docs/14-administracion-y-voz.md](docs/14-administracion-y-voz.md) | Navegación, salas, miembros y controles de voz |
+| [docs/15-historial-de-cambios.md](docs/15-historial-de-cambios.md) | Cambios de noviembre y diciembre de 2026 en la rama de trabajo |
 
 ---
 

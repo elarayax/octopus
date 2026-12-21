@@ -3,6 +3,7 @@ import { Button } from '../atoms';
 import { AnchoredPopover } from '../atoms/AnchoredPopover';
 import { VoiceStatus } from '../molecules';
 import { useVoiceNotifications } from '../../hooks/useVoiceNotifications';
+import { VoiceFriendMenu } from './VoiceFriendMenu';
 import { VoiceCallControls, VoicePresenceDot, microphoneIcon, headphonesIcon, audioOffStroke } from './VoiceDock';
 
 function StreamPreview({ stream, label }) {
@@ -18,7 +19,7 @@ function StreamPreview({ stream, label }) {
   return <video ref={ref} autoPlay muted playsInline aria-label={label} />;
 }
 
-function Participant({ name, avatar, status, speaking, muted, deafened, children }) {
+function Participant({ name, avatar, status, speaking, muted, deafened, code, onFriendRequest, mediaKind, children }) {
   const audioRestricted = muted || deafened;
   const audioLabel = deafened ? 'Silenciado · Ensordecido' : 'Silenciado';
   const audioBadge = audioRestricted && (
@@ -29,7 +30,7 @@ function Participant({ name, avatar, status, speaking, muted, deafened, children
   );
   const nameLabel = <span className="voice-stage__participant-name" title={name}>{name}</span>;
   return (
-    <div className="voice-stage__participant" data-video={Boolean(children)}>
+    <div className="voice-stage__participant" data-video={Boolean(children)} data-media-kind={mediaKind}>
       <div className="voice-stage__portrait" data-speaking={Boolean(speaking && !audioRestricted)}>
         {children || (avatar ? (
           <img className="voice-stage__avatar" src={avatar} alt="" />
@@ -41,13 +42,14 @@ function Participant({ name, avatar, status, speaking, muted, deafened, children
       </div>
       {nameLabel}
       {!children && audioBadge}
+      <VoiceFriendMenu code={code} name={name} onRequest={onFriendRequest} contextTarget=".voice-stage__participant" />
     </div>
   );
 }
 
-export function VoicePanel({ call, room, profile, participants, presence, video, screen }) {
+export function VoicePanel({ call, room, profile, participants, presence, video, screen, onFriendRequest }) {
   useVoiceNotifications();
-  const { active, muted, remoteSpeaking, join } = call;
+  const { active, muted } = call;
   const localName = profile.username || 'Tú';
   const attendees = participants.map((participant) => {
     const source = (kind) => video.remote[`${participant.code}|${kind}`] ?? video.remote[`${participant.name}|${kind}`];
@@ -56,6 +58,8 @@ export function VoicePanel({ call, room, profile, participants, presence, video,
     return {
       id: participant.code,
       name: participant.name,
+      code: participant.simulated ? undefined : participant.code,
+      onFriendRequest,
       avatar: participant.avatar,
       status: participant.voiceStatus,
       speaking: call.remoteSpeakers.has(participant.code),
@@ -76,6 +80,11 @@ export function VoicePanel({ call, room, profile, participants, presence, video,
     camera: video.stream && <StreamPreview stream={video.stream} label="Tu cámara" />,
     screenShare: screen.stream && <StreamPreview stream={screen.stream} label="Tu pantalla" />,
   });
+  return <VoiceStage call={call} room={room} attendees={attendees} video={video} screen={screen} />;
+}
+
+export function VoiceStage({ call, room, attendees, video, screen, feedback, children }) {
+  const { active, remoteSpeaking, join } = call;
   const avatars = attendees.filter(({ camera, screenShare }) => !camera && !screenShare);
   const streams = attendees.flatMap(({ id, camera, screenShare, ...participant }) => [
     ...(camera ? [{ id: `${id}-camera`, participant, media: camera }] : []),
@@ -83,6 +92,7 @@ export function VoicePanel({ call, room, profile, participants, presence, video,
       id: `${id}-screen`,
       participant: { ...(camera ? {} : participant), name: `Pantalla de ${participant.name}` },
       media: screenShare,
+      kind: 'screen',
     }] : []),
   ]);
   const hasStreams = streams.length > 0;
@@ -114,22 +124,24 @@ export function VoicePanel({ call, room, profile, participants, presence, video,
           )}
           {hasStreams && (
             <div className="voice-media" role="group" aria-label="Transmisiones">
-              {streams.map(({ id, participant, media }) => (
-                <Participant key={id} {...participant}><div className="voice-media__tile">{media}</div></Participant>
+              {streams.map(({ id, participant, media, kind }) => (
+                <Participant key={id} {...participant} mediaKind={kind}><div className="voice-media__tile">{media}</div></Participant>
               ))}
             </div>
           )}
-          {!attendees.length && <p>Únete para hablar en el canal.</p>}
+          {!attendees.length && !feedback && <p>Únete para hablar en el canal.</p>}
         </div>
+        {feedback}
+        {children}
         <div className="voice-actions">
           {!active ? (
             <Button variant="success" className="voice-btn-join" onClick={join} disabled={call.joining || room.count >= room.limit}>
-              {call.joining ? 'Conectando…' : room.count >= room.limit ? 'Sala llena' : '🎙️ Unirse a Voz'}
+              {call.joinLabel ?? (call.joining ? 'Conectando…' : room.count >= room.limit ? 'Sala llena' : '🎙️ Unirse a Voz')}
             </Button>
           ) : (
             <div className="voice-stage__controls" role="group" aria-label={`Controles de ${room.name}`}>
               <VoiceCallControls call={call} video={video} screen={screen} highlightAudioOff cameraOptions={
-                <AnchoredPopover label="Elegir cámara" trigger="⋯" triggerClassName="voice-camera__options" className="voice-camera__menu">
+                <AnchoredPopover label="Elegir cámara" trigger="⋯" triggerClassName="voice-camera__options" className="voice-camera__menu settings-choice-list">
                   {(close) => (
                     <>
                       <strong>Cámara</strong>

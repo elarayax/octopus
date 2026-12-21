@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Button } from '../atoms';
+import { Button, Label, Select } from '../atoms';
 import { DeviceSelect, LevelMeter, SliderRow } from '../molecules';
 
 export const microphoneIcon = 'M9 8V5a3 3 0 0 1 6 0v6a3 3 0 0 1-4 2.8M5 10v1a7 7 0 0 0 14 0v-1M12 18v4';
@@ -64,6 +64,7 @@ export function VoiceCallControls({ call, video, screen, audioControl, cameraOpt
       icon={`M3 5h12v14H3zM15 10l6-4v12l-6-4${video.on ? '' : 'M3 3l18 18'}`}
       pressed={video.on || video.starting}
       onClick={video.toggle}
+      disabled={video.disabled}
     />
   );
   return (
@@ -74,6 +75,7 @@ export function VoiceCallControls({ call, video, screen, audioControl, cameraOpt
         data-audio-off={highlightAudioOff ? Boolean(muted) : undefined}
         pressed={call.muted}
         onClick={call.toggleMute}
+        disabled={call.controlsDisabled || call.muteDisabled}
       />
       <VoiceControl
         label={call.deafened ? 'Reactivar audio del canal' : 'Ensordecer'}
@@ -81,6 +83,7 @@ export function VoiceCallControls({ call, video, screen, audioControl, cameraOpt
         data-audio-off={highlightAudioOff ? Boolean(deafened) : undefined}
         pressed={call.deafened}
         onClick={call.toggleDeafen}
+        disabled={call.controlsDisabled}
       />
       {!cameraOptions && cameraToggle}
       <VoiceControl
@@ -88,6 +91,7 @@ export function VoiceCallControls({ call, video, screen, audioControl, cameraOpt
         icon="M3 4h18v13H3zM8 21h8m-4-4v4m-3-10 3-3 3 3m-3-3v6"
         pressed={screen.on || screen.starting}
         onClick={screen.toggle}
+        disabled={screen.disabled}
       />
       {audioControl}
       {cameraOptions && <div className="voice-camera">{cameraToggle}{cameraOptions}</div>}
@@ -96,7 +100,7 @@ export function VoiceCallControls({ call, video, screen, audioControl, cameraOpt
   );
 }
 
-export function VoiceDock({ call, room, video, screen, presence, onPresenceChange }) {
+export function VoiceDock({ call, room, video, screen, presence, onPresenceChange, liveKitOpen, liveKitConnected, onCloseLiveKit }) {
   const [audioOpen, setAudioOpen] = useState(false);
   const audioSettingsId = useId();
   const audioControl = (
@@ -118,6 +122,13 @@ export function VoiceDock({ call, room, video, screen, presence, onPresenceChang
           onChange={call.changeDevice}
           onRefresh={call.refreshDevices}
         />
+        <div className="voice-device-selector">
+          <Label htmlFor="voice-output">🔊 Salida:</Label>
+          <Select id="voice-output" className="voice-select" value={call.outputId} onChange={(event) => call.setOutputId(event.target.value)}>
+            <option value="">Predeterminada del sistema</option>
+            {call.outputs.map(({ deviceId, label }, index) => <option key={deviceId} value={deviceId}>{label || `Salida ${index + 1}`}</option>)}
+          </Select>
+        </div>
         <LevelMeter ref={call.meterRef} />
         <SliderRow
           id="mic-gain"
@@ -134,9 +145,9 @@ export function VoiceDock({ call, room, video, screen, presence, onPresenceChang
           accent="var(--color-info-soft)"
         />
       </div>
-      <div className="voice-dock__connection" data-active={call.active}>
-        <strong>{call.active ? 'Voz conectada' : 'Voz desconectada'}</strong>
-        <span>{call.active ? room.name : 'Únete a un canal'}</span>
+      <div className="voice-dock__connection" data-active={call.active || liveKitConnected}>
+        <strong>{call.active || liveKitConnected ? 'Voz conectada' : liveKitOpen ? 'Conectando a voz' : 'Voz desconectada'}</strong>
+        <span>{call.active || liveKitOpen ? room.name : 'Únete a un canal'}</span>
       </div>
       <div className="voice-dock__presence">
         <VoicePresenceDot status={presence} />
@@ -145,7 +156,9 @@ export function VoiceDock({ call, room, video, screen, presence, onPresenceChang
         </select>
       </div>
       <div className="voice-dock__controls" data-active={call.active}>
-        {call.active ? (
+        {liveKitOpen ? (
+          <>{audioControl}<DisconnectButton onClick={onCloseLiveKit} /></>
+        ) : call.active ? (
           <VoiceCallControls call={call} video={video} screen={screen} audioControl={audioControl} />
         ) : (
           <>

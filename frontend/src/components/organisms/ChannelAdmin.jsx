@@ -84,7 +84,6 @@ function CreateTextChannel({ onClose, onCreate }) {
         onCreate({
           ...newPreviewItem('text'),
           name: name.trim(),
-          description: fields.get('description').trim(),
           type,
           permissions: textPresets[type],
           access: type === 'Privado' ? 'Privado' : 'Público',
@@ -96,7 +95,6 @@ function CreateTextChannel({ onClose, onCreate }) {
             <label>Nombre<Input name="name" required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></label>
             <label>Tipo de chat<select className="select" name="type">{Object.keys(textPresets).map((type) => <option key={type}>{type}</option>)}</select></label>
           </div>
-          <label>Descripción<textarea name="description" className="input" rows="2" maxLength={300} /></label>
         </div>
         <footer className="create-voice__footer">
           <div className="channel-admin__actions">
@@ -135,6 +133,7 @@ export function ChannelAdmin({ section, editItem, membersPanel, onSectionChange,
     return true;
   };
 
+  const voiceMembers = users.filter((user) => !user.self && user.code);
   let content;
   if (section === 'general') {
     content = (
@@ -158,7 +157,7 @@ export function ChannelAdmin({ section, editItem, membersPanel, onSectionChange,
       </div>
     );
   } else if (section === 'voice' || section === 'text' || section === 'roles') {
-    content = <AdminCollection key={`${section}-${viewAs}`} kind={section} editItem={editable ? editItem : undefined} items={preview[section]} roles={preview.roles} voiceCounts={voiceCounts} editable={editable} onChange={(items, action) => update(section, items, action)} />;
+    content = <AdminCollection key={`${section}-${viewAs}`} kind={section} editItem={editable ? editItem : undefined} items={preview[section]} roles={preview.roles} members={voiceMembers} voiceCounts={voiceCounts} editable={editable} onChange={(items, action) => update(section, items, action)} />;
   } else if (section === 'members') {
     content = editable ? membersPanel : null;
   } else if (section === 'invitations') {
@@ -175,7 +174,7 @@ export function ChannelAdmin({ section, editItem, membersPanel, onSectionChange,
 
   return (
     <>
-    {creatingVoice && <CreateVoiceRoom members={users.filter((user) => !user.self && user.code)} onClose={() => onSectionChange(null)} onCreate={(room) => {
+    {creatingVoice && <CreateVoiceRoom members={voiceMembers} onClose={() => onSectionChange(null)} onCreate={(room) => {
       update('voice', (rooms) => [...rooms, room], `Creó sala de voz: ${room.name}`);
       onSectionChange(null);
     }} />}
@@ -193,7 +192,7 @@ export function ChannelAdmin({ section, editItem, membersPanel, onSectionChange,
             <Button variant="ghost" size="sm" aria-label="Cerrar administración" onClick={() => onSectionChange(null)}>✕</Button>
           </header>
           <div className="channel-admin__body">
-            <nav aria-label="Configuración del canal">
+            <nav className="settings-choice-list" aria-label="Configuración del canal">
               <label>Vista de rol<select className="select" value={viewAs} onChange={(event) => {
                 const role = event.target.value;
                 setViewAs(role);

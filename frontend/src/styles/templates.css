@@ -15,8 +15,11 @@
   transition: grid-template-columns 200ms ease;
 }
 
-.main-layout[data-rail-expanded='true'] { --rail-column-width: 200px; }
-.main-layout[data-context-mode='peek'] { --context-column-width: 32px; }
+.main-layout:has(> .main-layout__rail:is(:hover, :has(:focus-visible))) { --rail-column-width: 200px; }
+.main-layout[data-context-mode='peek'] { --context-column-width: 56px; }
+.main-layout[data-context-mode='peek']:has(> .channel-context:is(:hover, :focus-visible, :has(:focus-visible, :popover-open))) {
+  --context-column-width: var(--channel-context-width);
+}
 
 .main-layout--sidebar-right {
   grid-template-columns: var(--rail-column-width) minmax(0, 1fr) var(--context-column-width) var(--channel-column-width);
@@ -54,40 +57,13 @@
   flex: none;
   width: var(--rail-logo-size);
   height: var(--rail-logo-size);
-  border: 2px solid var(--color-success);
-  border-radius: var(--radius-lg);
-  background: #ffd2a8;
-  font-size: 30px;
 }
 
-.rail-brand__toggle {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
+.main-layout__logo img {
+  display: block;
+  width: 88%;
+  height: auto;
 }
-
-.rail-brand__toggle:hover { color: var(--color-text); }
-.rail-brand__toggle:focus-visible { outline-offset: -2px; }
-
-.rail-brand__toggle svg {
-  width: 9px;
-  height: 9px;
-  margin-inline: 1.5px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform 200ms ease;
-}
-
-.rail-brand__toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
 
 .rail-brand__name {
   margin-inline-start: 8px;
@@ -112,7 +88,7 @@
   transition: width 200ms ease;
 }
 
-.main-layout__rail[data-expanded='true'] .rail-button {
+.main-layout__rail:is(:hover, :has(:focus-visible)) .rail-button {
   width: calc(100% - 2 * var(--rail-button-inset));
 }
 
@@ -123,7 +99,7 @@
   transition: opacity 150ms ease;
 }
 
-.main-layout__rail[data-expanded='true'] :is(.rail-brand__name, .rail-button__label) { opacity: 1; }
+.main-layout__rail:is(:hover, :has(:focus-visible)) :is(.rail-brand__name, .rail-button__label) { opacity: 1; }
 
 .rail-button__icon {
   justify-self: center;
@@ -210,15 +186,94 @@
   background: var(--color-surface-deep);
 }
 
-.channel-context__trigger {
-  width: 100%;
-  border: 0;
-  padding-inline: 0;
-  color: var(--color-text-muted);
-  font-size: 1.2rem;
+.channel-context__rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 3px;
+  gap: 8px;
 }
 
+.channel-context__metric-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.channel-context__rail svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.channel-context__summary {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+}
+
+.channel-context__metric {
+  --metric-accent: var(--color-info-soft);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 9px 0 7px;
+}
+
+.channel-context__metric + .channel-context__metric { border-block-start: 1px solid var(--color-border); }
+.channel-context__metric--voice { --metric-accent: var(--color-success); }
+.channel-context__metric--chat { --metric-accent: var(--color-info); }
+.channel-context__metric-icon {
+  position: relative;
+  color: var(--metric-accent);
+  background: color-mix(in srgb, var(--metric-accent) 12%, var(--color-surface));
+}
+
+.channel-context__badge {
+  position: absolute;
+  inset-block-start: -6px;
+  inset-inline-start: 68%;
+  display: grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding-inline: 2px;
+  border: 1px solid var(--color-surface-deep);
+  border-radius: 999px;
+  background: var(--metric-accent);
+  color: var(--color-surface-deep);
+  font: 700 0.55rem/1 var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.channel-context__metric-label {
+  color: var(--color-text-muted);
+  font-size: 0.56rem;
+  text-transform: uppercase;
+}
+
+.channel-context__avatars { display: grid; justify-items: center; padding-top: 3px; }
+.channel-context__avatars .friends-identity__avatar {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--color-surface-deep);
+  font-size: 0.58rem;
+}
+.channel-context__avatars .friends-identity__avatar + .friends-identity__avatar { margin-top: -4px; }
+.channel-context__avatars .friends-identity__avatar::after { display: none; }
+
 .channel-context__panel {
+  position: relative;
+  z-index: 1;
   height: 100%;
   padding: 0;
   border: 0;
@@ -228,19 +283,26 @@
 .channel-context[data-pinned='false'] .channel-context__panel {
   position: absolute;
   inset-block: 0;
-  inset-inline-end: 100%;
-  z-index: 5;
-  width: var(--channel-context-width);
-  border-inline-start: 1px solid var(--color-border);
-  box-shadow: var(--shadow-floating);
+  inset-inline: 0;
+  width: 100%;
   opacity: 0;
   visibility: hidden;
-  transition: opacity 120ms ease, visibility 120ms;
+  transition: opacity 200ms ease, visibility 200ms;
 }
 
-.channel-context[data-pinned='false']:is([data-open='true'], :has(:popover-open)) .channel-context__panel {
+.channel-context[data-pinned='false']:is(:hover, :focus-visible, :has(:focus-visible, :popover-open)) .channel-context__panel {
   opacity: 1;
   visibility: visible;
+}
+
+@media (min-width: 761px) {
+  .channel-context__rail {
+    width: 55px;
+    margin-inline-start: auto;
+  }
+  .channel-context[data-pinned='false'] .channel-context__body {
+    min-width: calc(var(--channel-context-width) - 1px);
+  }
 }
 
 .channel-context__header {
@@ -259,8 +321,16 @@
   font-size: 0.78rem;
 }
 
-.channel-context__pin svg { width: 15px; height: 15px; }
+.channel-context__header > .context-icon-button { flex-shrink: 0; }
+.channel-context__pin { cursor: pointer; }
+.channel-context__pin svg {
+  width: 15px;
+  height: 15px;
+  transform: rotate(45deg);
+  transition: transform 200ms ease;
+}
 .channel-context__pin[aria-pressed='true'] { color: var(--color-success); }
+.channel-context__pin[aria-pressed='true'] svg { transform: rotate(0deg); }
 
 .channel-context__body {
   display: flex;
@@ -360,6 +430,9 @@
 }
 
 .main-layout__chat[data-split='true'] { overflow: hidden; }
+.main-layout__chat[hidden] { display: none; }
+.main-layout:not([data-section='direct']) > :is(.direct-workspace, .direct-shared) { display: none; }
+.main-layout > :is(.friends-workspace, .profile-workspace) { background: var(--color-surface-alt); }
 .main-layout__chat[data-chat-open='false'] > .voice-panel { flex: 1 1 auto; }
 
 .main-layout__splitter {
@@ -698,12 +771,18 @@
     min-height: 100vh;
   }
 
+  .channel-context__rail { flex-direction: row; padding: 6px 9px; }
+  .channel-context__summary { grid-auto-flow: column; width: auto; }
+  .channel-context__metric { min-width: 48px; padding: 3px 0; }
+  .channel-context__metric + .channel-context__metric { border-block-start: 0; }
+  .channel-context__avatars { display: none; }
+
   .channel-context[data-pinned='false'] .channel-context__panel {
     position: static;
     display: none;
     width: auto;
   }
-  .channel-context[data-pinned='false']:is([data-open='true'], :has(:popover-open)) .channel-context__panel { display: flex; }
+  .channel-context[data-pinned='false']:is(:hover, :focus-visible, :has(:focus-visible, :popover-open)) .channel-context__panel { display: flex; }
 
   .main-layout--sidebar-right {
     grid-template-columns: var(--rail-column-width) minmax(0, 1fr) minmax(175px, 28%);
@@ -727,8 +806,8 @@
     padding: 6px;
   }
 
-  .main-layout__rail[data-expanded='true'] .rail-button { width: 150px; }
-  .main-layout__rail[data-expanded='false'] .rail-brand { width: var(--rail-width); }
+  .main-layout__rail:is(:hover, :has(:focus-visible)) .rail-button { width: 150px; }
+  .main-layout__rail:not(:hover, :has(:focus-visible)) .rail-brand { width: var(--rail-width); }
   .rail-button { margin-inline-start: 0; }
   .rail-brand,
   .rail-button--help { margin: 0; }
@@ -737,11 +816,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   .main-layout,
-  .rail-brand__toggle svg,
   .rail-brand__name,
   .rail-button,
   .rail-button__label,
   .channel-context__panel,
+  .channel-context__pin svg,
   .btn,
   .input,
   .voice-panel,

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Input } from '../atoms';
 import { friendsIcon, messagesIcon } from '../atoms/navigationIcons';
-import { PeerAvatar } from './FriendsView';
+import { friendTag as profileTag, PeerAvatar } from './FriendsView';
 import { VoicePresenceDot } from './VoiceDock';
 
 const presenceOptions = {
@@ -10,11 +10,6 @@ const presenceOptions = {
   busy: 'No molestar',
   invisible: 'Invisible',
 };
-
-function profileTag(name) {
-  const tag = name.trim().toLowerCase().replace(/\s+/g, '_');
-  return tag ? `@${tag}` : '';
-}
 
 function ProfileAvatar({ profile }) {
   return (

@@ -20,6 +20,8 @@ export function GetChatHistory():Promise<Array<main.Message>>;
 
 export function GetCurrentChannelCode():Promise<string>;
 
+export function GetDirectUnread():Promise<Record<string, number>>;
+
 export function GetLocalTextHistory(arg1:string,arg2:string):Promise<Array<main.Message>>;
 
 export function GetMemberRoles():Promise<Record<string, main.MemberRole>>;
@@ -42,6 +44,8 @@ export function JoinVoiceSpace(arg1:string,arg2:string):Promise<void>;
 
 export function LeaveChannel(arg1:string):Promise<void>;
 
+export function ListFriendContacts():Promise<Array<main.FriendContact>>;
+
 export function LoadCustomCSS():Promise<string>;
 
 export function LoadCustomLayout():Promise<main.ModLayout>;
@@ -50,7 +54,15 @@ export function LoadModSound(arg1:string):Promise<main.ModSoundAsset>;
 
 export function ModerateMember(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
 
+export function OpenDirectHistory(arg1:string):Promise<Array<main.DirectMessage>>;
+
 export function OpenModsFolder():Promise<string>;
+
+export function QueueDirectAttachment(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
+
+export function QueueDirectText(arg1:string,arg2:string):Promise<void>;
+
+export function RequestSharedVoiceAccess(arg1:string,arg2:string):Promise<string>;
 
 export function SaveChannelSoundConfig(arg1:string,arg2:string):Promise<void>;
 
@@ -79,6 +91,8 @@ export function SetAvatarFromDialog():Promise<string>;
 export function SetChannelIconFromDialog():Promise<string>;
 
 export function SetChannelInfo(arg1:string,arg2:string,arg3:string):Promise<main.ChannelInfo>;
+
+export function SetFriendContact(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function SetUsername(arg1:string):Promise<string>;
 

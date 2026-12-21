@@ -30,11 +30,12 @@ var vercelClient = &http.Client{
 }
 
 type PeerSession struct {
-	id  string
-	pc  *webrtc.PeerConnection
-	dc  *webrtc.DataChannel // texto: fiable y ordenado
-	dca *webrtc.DataChannel // audio: no fiable, sin orden (baja latencia)
-	dcv *webrtc.DataChannel // video: no fiable, sin orden (frames JPEG)
+	id               string
+	pc               *webrtc.PeerConnection
+	dc               *webrtc.DataChannel // texto: fiable y ordenado
+	dca              *webrtc.DataChannel // audio: no fiable, sin orden (baja latencia)
+	dcv              *webrtc.DataChannel // video: no fiable, sin orden (frames JPEG)
+	lastVoiceRequest time.Time
 }
 
 func generateRoomCode() string {
@@ -136,7 +137,7 @@ func newPeerConnection() (*webrtc.PeerConnection, error) {
 }
 
 func getRTCConfig() webrtc.Configuration {
-	return webrtc.Configuration{
+	config := webrtc.Configuration{
 		ICEServers: []webrtc.ICEServer{
 			{
 				URLs: []string{
@@ -147,32 +148,44 @@ func getRTCConfig() webrtc.Configuration {
 			},
 		},
 	}
+	turnURL := os.Getenv("OCTOPUS_TURN_URL")
+	turnUser := os.Getenv("OCTOPUS_TURN_USERNAME")
+	turnPassword := os.Getenv("OCTOPUS_TURN_PASSWORD")
+	if (strings.HasPrefix(turnURL, "turn:") || strings.HasPrefix(turnURL, "turns:")) &&
+		turnUser != "" && turnPassword != "" {
+		config.ICEServers = append(config.ICEServers, webrtc.ICEServer{
+			URLs: []string{turnURL}, Username: turnUser, Credential: turnPassword,
+		})
+	}
+	return config
 }
+
+const (
+	personalChannelName     = "Canal personal"
+	personalChannelSubtitle = "Texto y voz en vivo"
+	personalChannelIcon     = "🐙"
+)
 
 func (a *App) StartServer(port string) string {
 	a.mu.Lock()
-	if a.stopPoll != nil {
-		close(a.stopPoll)
-	}
-	a.stopPoll = make(chan struct{})
-	stopChan := a.stopPoll
 	a.myPort = port
 	a.isHost = true
-	a.myCode = getOrCreateFixedCode()
+	a.myCode = a.directCode
+	if a.myCode == "" {
+		a.myCode = getOrCreateFixedCode()
+	}
 	code := a.myCode
-	a.currentChannelID = a.upsertCanal(code, "Chat P2P", "Texto & Voz en Vivo", "🐙")
+	a.currentChannelID = a.upsertCanal(code, personalChannelName, personalChannelSubtitle, personalChannelIcon)
 	a.mu.Unlock()
 
 	info := a.GetChannelInfo()
 	a.SetChannelInfo(info.Nombre, info.Subtitulo, info.Icono)
 	runtime.EventsEmit(a.ctx, "channel_switched", code)
 
-	go a.pollMailbox(stopChan)
-
 	return fmt.Sprintf("Servidor activo con ID Fijo: %s", code)
 }
 
-func (a *App) pollMailbox(stopChan <-chan struct{}) {
+func (a *App) pollMailbox(stopChan <-chan struct{}, code string) {
 	ticker := time.NewTicker(1500 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -181,14 +194,6 @@ func (a *App) pollMailbox(stopChan <-chan struct{}) {
 		case <-stopChan:
 			return
 		case <-ticker.C:
-			a.mu.Lock()
-			code := a.myCode
-			a.mu.Unlock()
-
-			if code == "" {
-				continue
-			}
-
 			resp, err := vercelClient.Get(fmt.Sprintf("%s?for=%s", VERCEL_URL, code))
 			if err != nil {
 				continue
@@ -212,6 +217,9 @@ func (a *App) pollMailbox(stopChan <-chan struct{}) {
 			}
 
 			for _, m := range res.Messages {
+				if a.routeDirectSignal(m.From, m.Type, m.SDP) || a.GetMyCode() == "" {
+					continue
+				}
 				if m.Type == "offer" {
 					go a.handleIncomingOffer(m.From, m.SDP)
 				} else if m.Type == "answer" {
@@ -266,7 +274,7 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 				}
 				return
 			}
-			if dc.Label() == "chat" && a.handleVoiceSpacePacket(remoteID, pkt) {
+			if dc.Label() == "chat" && (a.handleSharedVoicePacket(remoteID, dc, pkt) || a.handleVoiceSpacePacket(remoteID, pkt)) {
 				return
 			}
 			if pkt.Type == "audio" {
@@ -684,6 +692,10 @@ func (a *App) sendSignal(to, sigType, sdp string) error {
 	from := a.myCode
 	a.mu.Unlock()
 
+	return postSignal(from, to, sigType, sdp)
+}
+
+func postSignal(from, to, sigType, sdp string) error {
 	payload := map[string]string{
 		"to":   to,
 		"from": from,

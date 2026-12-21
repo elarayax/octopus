@@ -27,14 +27,14 @@ function MemberSignals({ user, showConnection }) {
   </span>;
 }
 
-function MemberMenu({ user, roles, rooms, onAssign, onModerate, onDirect }) {
+function MemberMenu({ user, roles, rooms, onAssign, onModerate, onDirect, contextTarget }) {
   const canManage = !user.self && Boolean(user.code && onAssign);
   const canModerate = canManage && Boolean(onModerate) && user.online;
   const label = 'Opciones de ' + user.name;
   const destinations = rooms.filter((room) => room.id !== (user.voiceSpace || '') &&
     (!room.access || room.access === 'Público' || room.users?.split(',').some((code) => code.trim() === user.code)));
   return (
-    <AnchoredPopover label={label} trigger="⋮" triggerClassName="context-icon-button" className="member-menu">
+    <AnchoredPopover label={label} trigger="⋮" triggerClassName="context-icon-button" className="member-menu" contextTarget={contextTarget}>
       {(close) => <>
         <header><strong>{user.name}</strong><small style={{ color: user.role?.color }}>{user.role?.name}</small></header>
         <div className="member-menu__group">
@@ -75,13 +75,17 @@ function MemberMenu({ user, roles, rooms, onAssign, onModerate, onDirect }) {
 
 export function UsersPanel({ users, rooms = [], roles = [], onAssign, onModerate, onDirect, onManage, full = false }) {
   const headingId = useId();
-  const displayed = full ? users : users.filter((user) => user.online);
+  const displayed = full ? users : [...users].sort((a, b) => Number(b.online) - Number(a.online));
+  const connectedCount = users.filter((user) => user.online && !user.simulated).length;
 
   return (
     <section className="users-panel" aria-labelledby={headingId}>
       {!full && <div className="channel-admin-context-heading">
-        <h2 className="channel-section__heading" id={headingId}>Conectados <span>{displayed.length}</span></h2>
+        <h2 className="channel-section__heading" id={headingId}>Personas <span>{connectedCount} en línea</span></h2>
         {onManage && <Button className="context-icon-button" size="sm" variant="ghost" title="Administrar miembros" aria-label="Administrar miembros" onClick={onManage}>⋮</Button>}
+        {onManage && <AnchoredPopover label="Opciones de personas" className="member-menu" contextTarget=".users-panel">
+          {(close) => <Button size="sm" variant="ghost" onClick={() => { close(); onManage(); }}>Administrar miembros</Button>}
+        </AnchoredPopover>}
       </div>}
       {full && <h3 id={headingId}>Miembros del canal</h3>}
       {!displayed.length && <p className="users-panel__empty">Sin usuarios para mostrar.</p>}
@@ -94,10 +98,11 @@ export function UsersPanel({ users, rooms = [], roles = [], onAssign, onModerate
               <span className="member-row__identity">
                 <strong title={user.name}>{user.name}{user.self && ' (tú)'}</strong>
                 <small style={{ color: user.role?.color }}>{user.simulated ? 'Simulación' : user.role?.name}</small>
-                {full && <small>{user.online ? room?.name || 'En línea · Fuera de voz' : 'Desconectado'}</small>}
+                {(full || !user.online) && <small>{user.online ? room?.name || 'En línea · Fuera de voz' : 'Desconectado'}</small>}
               </span>
               {user.online && <MemberSignals user={user} showConnection={full} />}
-              {!user.simulated && <MemberMenu user={user} roles={roles} rooms={rooms} onAssign={onAssign} onModerate={onModerate} onDirect={onDirect} />}
+              {!user.simulated && <MemberMenu user={user} roles={roles} rooms={rooms} onAssign={onAssign} onModerate={onModerate} onDirect={onDirect}
+                contextTarget={full ? undefined : '.member-row'} />}
             </li>
           );
         })}

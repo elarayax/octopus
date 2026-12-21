@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { GetChannelInfo, SetChannelInfo } from '../../wailsjs/go/main/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 
-const DEFAULT_CHANNEL = { nombre: 'Chat P2P', subtitulo: 'Texto & Voz en Vivo', icono: '🐙' };
+const DEFAULT_CHANNEL = { nombre: 'Canal personal', subtitulo: 'Texto y voz en vivo', icono: '🐙' };
 
 /**
  * Identidad del canal (nombre, subtítulo, ícono): persiste en SQLite,

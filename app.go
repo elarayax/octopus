@@ -91,6 +91,7 @@ type App struct {
 	voiceRoomCode     string
 	voiceSpace        string
 	voiceCatalogs     map[string][]VoiceSpace
+	sharedVoiceReply  *sharedVoiceReply
 	memberRoles       map[string]map[string]MemberRole
 	voiceRestrictions map[string]voiceRestriction
 	voiceJoinReply    chan string
@@ -100,7 +101,8 @@ type App struct {
 	voiceMuted        bool
 	voiceDeafened     bool
 	currentChannelID  int // canal activo (mensajes e identidad visibles)
-	stopPoll          chan struct{}
+	directCode        string
+	directSessions    map[string]*directSession
 	db                *sql.DB
 	mu                sync.Mutex
 }
@@ -112,6 +114,7 @@ func NewApp() *App {
 		connectingPeers: make(map[string]bool),
 		onlineSet:       make(map[string]bool),
 		voicePeers:      make(map[string]Packet),
+		directSessions:  make(map[string]*directSession),
 	}
 }
 
@@ -121,6 +124,7 @@ func (a *App) startup(ctx context.Context) {
 		fmt.Println("Error inicializando base de datos SQLite:", err)
 		return
 	}
+	a.directCode = getOrCreateFixedCode()
 	// Restaurar el nombre de usuario guardado de la sesión anterior
 	if saved := a.getSetting("username"); strings.TrimSpace(saved) != "" {
 		a.username = saved
@@ -129,6 +133,10 @@ func (a *App) startup(ctx context.Context) {
 	// Restaurar la identidad del canal (título de la ventana)
 	if info := a.GetChannelInfo(); info.Nombre != "" {
 		runtime.WindowSetTitle(a.ctx, info.Nombre)
+	}
+	if a.directCode != "" {
+		go a.pollMailbox(ctx.Done(), a.directCode)
+		go a.pollDirectOutbox(ctx)
 	}
 }
 
@@ -322,7 +330,7 @@ func (a *App) GetUsers() []UserEntry {
 
 	var activos, inactivos []UserEntry
 	for _, m := range a.getMiembros() {
-		if m.Codigo == ownCode || m.Nombre == own {
+		if m.Codigo == ownCode || m.Codigo == a.directCode {
 			continue
 		}
 		avatar := ""
@@ -370,13 +378,13 @@ func (a *App) GetUsers() []UserEntry {
 // GetChannelInfo devuelve la identidad del canal activo (desde SQLite)
 func (a *App) GetChannelInfo() ChannelInfo {
 	if a.db == nil || a.currentChannelID == 0 {
-		return ChannelInfo{Nombre: "Chat P2P", Subtitulo: "Texto & Voz en Vivo", Icono: "🐙"}
+		return ChannelInfo{Nombre: personalChannelName, Subtitulo: personalChannelSubtitle, Icono: personalChannelIcon}
 	}
 	var info ChannelInfo
 	if err := a.db.QueryRow(`
 		SELECT nombre, subtitulo, icono FROM canal WHERE id = ?
 	`, a.currentChannelID).Scan(&info.Nombre, &info.Subtitulo, &info.Icono); err != nil {
-		return ChannelInfo{Nombre: "Chat P2P", Subtitulo: "Texto & Voz en Vivo", Icono: "🐙"}
+		return ChannelInfo{Nombre: personalChannelName, Subtitulo: personalChannelSubtitle, Icono: personalChannelIcon}
 	}
 	return info
 }

@@ -1,6 +1,12 @@
+import { useEffect, useState } from 'react';
 import { Button, Input } from '../atoms';
-import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
+import { BrowserOpenURL, EventsOn } from '../../../wailsjs/runtime/runtime';
+import { GetDirectUnread, OpenDirectHistory, QueueDirectAttachment, QueueDirectText } from '../../../wailsjs/go/main/App';
+import { ChatHistory } from './ChatHistory';
 import { ChatInput } from './ChatInput';
+import { ChatMessageDialogs } from './ChatMessageDialogs';
+import { ChatFile } from '../molecules/ChatFile';
+import { attachmentLimitMessage, fitsChatAttachmentLimit, isChatImage, readChatAttachment } from './chatAttachments';
 import { getPresence, PeerAvatar } from './FriendsView';
 import { linksInText } from './chatLinks';
 
@@ -16,7 +22,7 @@ function DirectIcon({ path }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d={path} /></svg>;
 }
 
-export function DirectMessagesSidebar({ peers, peer, search, onSearch, onSelect }) {
+export function DirectMessagesSidebar({ peers, peer, search, onSearch, onSelect, unread }) {
   const term = search.trim().toLowerCase();
   const results = peers.filter(({ name, code }) => [name, code].some((value) => value?.toLowerCase().includes(term)));
 
@@ -37,6 +43,9 @@ export function DirectMessagesSidebar({ peers, peer, search, onSearch, onSelect 
             <button className="direct-peer" type="button" aria-pressed={peer?.code === contact.code} onClick={() => onSelect(contact.code)}>
               <PeerAvatar user={contact} />
               <span className="direct-peer__text"><strong>{contact.name}</strong><small>{contact.code}</small></span>
+              {contact.code !== peer?.code && unread[contact.code] > 0 && (
+                <span className="direct-unread" aria-label={`${unread[contact.code]} mensajes sin leer`}>{unread[contact.code]}</span>
+              )}
             </button>
           </li>
         ))}
@@ -68,13 +77,98 @@ export function DirectMessageHeader({ peer }) {
   );
 }
 
-export function DirectMessageWorkspace({ peer }) {
+export function useDirectMessages(code) {
+  const [history, setHistory] = useState({ code: null, messages: [] });
+  const [unread, setUnread] = useState({});
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+    let revision = 0;
+    const refresh = async () => {
+      const current = ++revision;
+      try {
+        const messages = code ? await OpenDirectHistory(code) : [];
+        const counts = await GetDirectUnread();
+        if (mounted && current === revision) {
+          setHistory({ code, messages: messages ?? [] });
+          setUnread(counts ?? {});
+          setError('');
+        }
+      } catch (failure) {
+        if (mounted && current === revision) setError(String(failure));
+      }
+    };
+    const off = EventsOn('direct_messages_changed', refresh);
+    refresh();
+    return () => {
+      mounted = false;
+      off();
+    };
+  }, [code]);
+
+  return { messages: code && history.code === code ? history.messages : [], unread, error };
+}
+
+export function DirectMessageWorkspace({ peer, messages, historyError, requests = [], requestError, onRequestAction }) {
+  const [attachments, setAttachments] = useState([]);
+  const [sendError, setSendError] = useState('');
+  const [image, setImage] = useState(null);
+  const addAttachments = (files) => {
+    const incoming = files.filter(fitsChatAttachmentLimit).map((file) => ({ id: crypto.randomUUID(), file }));
+    setAttachments((current) => [...current, ...incoming]);
+    setSendError(incoming.length === files.length ? '' : attachmentLimitMessage);
+  };
+  const send = async (action) => {
+    setSendError('');
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      setSendError(String(error));
+      return false;
+    }
+  };
+
   return (
-    <main className="main-layout__chat direct-workspace" aria-label="Conversación directa">
-      <div className="direct-workspace__empty">
-        <p>{peer ? 'No hay mensajes directos.' : 'Selecciona un contacto para ver la conversación.'}</p>
-      </div>
-      <ChatInput disabled placeholder={peer ? `Escribe un mensaje a ${peer.name}…` : 'Escribe un mensaje…'} />
+    <main className="main-layout__chat direct-workspace" aria-label="Conversación directa"
+      onDragOver={(event) => {
+        if (peer && event.dataTransfer.types.includes('Files')) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (!peer || !event.dataTransfer.files.length) return;
+        event.preventDefault();
+        addAttachments(Array.from(event.dataTransfer.files));
+      }}
+      onPaste={(event) => {
+        const clipboard = event.clipboardData;
+        const files = clipboard.files.length ? Array.from(clipboard.files) :
+          Array.from(clipboard.items).filter(({ kind }) => kind === 'file').map((item) => item.getAsFile()).filter(Boolean);
+        if (!peer || !files.length) return;
+        if (!clipboard.getData('text/plain')) event.preventDefault();
+        addAttachments(files);
+      }}>
+      {(requests.length > 0 || requestError) && <section className="direct-requests" aria-label="Solicitudes de amistad">
+        <h2 className="workspace-label">Solicitudes de amistad</h2>
+        {requestError && <p role="alert">{requestError}</p>}
+        {requests.map((contact) => <div className="direct-request" key={contact.code}>
+          <span>{contact.name} · {contact.code}</span>
+          <Button size="sm" variant="success" onClick={() => onRequestAction(contact, 'accept')}>Aceptar</Button>
+          <Button size="sm" onClick={() => onRequestAction(contact, 'reject')}>Rechazar</Button>
+          <Button size="sm" variant="danger" onClick={() => onRequestAction(contact, 'block')}>Bloquear</Button>
+        </div>)}
+      </section>}
+      {messages.length ? <ChatHistory messages={messages} avatars={{ [peer?.name]: peer?.avatar }} onOpenImage={setImage} /> : (
+        <div className="direct-workspace__empty">
+          <p>{peer ? 'No hay mensajes directos.' : 'Selecciona un contacto para ver la conversación.'}</p>
+        </div>
+      )}
+      <ChatInput disabled={!peer} placeholder={peer ? `Escribe un mensaje a ${peer.name}…` : 'Escribe un mensaje…'}
+        attachments={attachments} attachmentError={sendError || historyError} onAddAttachments={addAttachments}
+        onRemoveAttachment={(id) => setAttachments((current) => current.filter((item) => item.id !== id))}
+        onSend={(text) => send(() => QueueDirectText(peer.code, text))}
+        onSendAttachment={(file) => send(async () => QueueDirectAttachment(peer.code, file.name, await readChatAttachment(file), isChatImage(file)))} />
+      {image && <ChatMessageDialogs selection={{ action: 'image', message: image }} onClose={() => setImage(null)} />}
     </main>
   );
 }
@@ -90,15 +184,22 @@ function collectSharedLinks(messages) {
 
 export function DirectSharedItems({ messages = [] }) {
   const links = collectSharedLinks(messages);
+  const images = messages.filter(({ image }) => image);
+  const files = messages.filter(({ file }) => file);
+  const [image, setImage] = useState(null);
   return (
     <aside className="main-layout__context direct-shared" aria-label="Contenido compartido en la conversación">
       <section className="channel-section">
-        <h2 className="channel-section__heading">Imágenes compartidas <span>0</span></h2>
-        <p>Sin imágenes compartidas.</p>
+        <h2 className="channel-section__heading">Imágenes compartidas <span>{images.length}</span></h2>
+        {images.length ? <div className="direct-shared__images">{images.map((message) => (
+          <button key={message.id} className="chat-message__image-button" type="button" aria-label="Ampliar imagen" onClick={() => setImage(message)}>
+            <img src={message.image} alt="" />
+          </button>
+        ))}</div> : <p>Sin imágenes compartidas.</p>}
       </section>
       <section className="channel-section">
-        <h2 className="channel-section__heading">Archivos compartidos <span>0</span></h2>
-        <p>Sin archivos compartidos aún.</p>
+        <h2 className="channel-section__heading">Archivos compartidos <span>{files.length}</span></h2>
+        {files.length ? files.map(({ id, file }) => <ChatFile key={id} file={file} />) : <p>Sin archivos compartidos aún.</p>}
       </section>
       <section className="channel-section" aria-labelledby="direct-shared-links">
         <h2 id="direct-shared-links" className="channel-section__heading">Enlaces compartidos <span>{links.length}</span></h2>
@@ -115,6 +216,7 @@ export function DirectSharedItems({ messages = [] }) {
           </ul>
         ) : <p>Sin enlaces compartidos aún.</p>}
       </section>
+      {image && <ChatMessageDialogs selection={{ action: 'image', message: image }} onClose={() => setImage(null)} />}
     </aside>
   );
 }

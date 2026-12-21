@@ -1,7 +1,7 @@
 # Documentación del código Go — Chat P2P
 
-Guía de estudio del backend. Cada archivo `.go` de la raíz tiene su propio documento
-que explica **qué hace cada método** y **por qué la lógica está escrita así**.
+Guía de estudio del código, la interfaz y la evolución de Octopus. Los capítulos
+describen los archivos principales, sus responsabilidades y cómo se conectan.
 
 ## Orden de lectura recomendado
 
@@ -20,6 +20,9 @@ que explica **qué hace cada método** y **por qué la lógica está escrita as�
 | 10 | [Frontend](10-frontend.md) | Puente Go ↔ React y los hooks que importan | fácil |
 | 11 | [Bugs corregidos](11-bugs-corregidos.md) | Errores reales encontrados y por qué se rompían | — |
 | 12 | [Canales y notificaciones](12-canales-y-notificaciones.md) | Selección, conexión confirmada, reintentos e indicaciones de audio/voz | fácil |
+| 13 | [Chat e historial compartido](13-chat-e-historial.md) | Búsqueda, adjuntos, visor y acciones sobre mensajes | fácil |
+| 14 | [Administración y salas de voz](14-administracion-y-voz.md) | Navegación, espacios, permisos, moderación y controles de llamada | media |
+| 15 | [Historial de cambios](15-historial-de-cambios.md) | Cambios publicados en la rama de trabajo durante noviembre y diciembre de 2026 | — |
 
 ## Mapa rápido de archivos
 
@@ -74,7 +77,7 @@ CC=/usr/bin/clang go test ./...
 
 ## Los tests
 
-Hay un único archivo de tests, `avatar_test.go`, con dos casos:
+Entre las pruebas de imágenes de `avatar_test.go` están estos dos casos:
 
 | Test | Qué protege |
 |------|-------------|
@@ -82,7 +85,8 @@ Hay un único archivo de tests, `avatar_test.go`, con dos casos:
 | `TestGifDisposalPrevious` | que se respete el método de disposal `previous` del GIF |
 
 **No dependen de la red ni de herramientas externas**: parsean el byte de flags
-del chunk `ANMF` del propio WebP generado.
+del chunk `ANMF` del propio WebP generado. La rama también incluye pruebas de
+sonidos, espacios de voz, moderación, historiales locales y acciones sobre mensajes.
 
 ```bash
 CC=/usr/bin/clang go test -v -run TestWebP ./...

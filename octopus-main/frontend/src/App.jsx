@@ -737,7 +737,7 @@ function App() {
       }}>
         {messages.length === 0 ? (
           <div style={{ color: '#666', fontStyle: 'italic', marginTop: '70px', textAlign: 'center' }}>
-            No hay mensajes aún. ¡Inicia el servidor y conéctate con tus amigos!
+            Todavía no hay mensajes en este chat.
           </div>
         ) : (
           messages.map((m, i) => (

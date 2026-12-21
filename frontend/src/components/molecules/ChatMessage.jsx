@@ -57,9 +57,9 @@ export function ChatMessage({ sender, avatar, role, messages, startIndex = 0, hi
             const previous = index > 0 ? messageTime(messages[index - 1].time) : null;
             return (
               <div key={id ?? index} data-message-index={startIndex + index} className="chat-message__entry"
-                tabIndex={own && id ? 0 : undefined}
-                onContextMenu={own && id ? (event) => onMessageMenu(event, message) : undefined}
-                onKeyDown={own && id ? (event) => {
+                tabIndex={own && id && onMessageMenu ? 0 : undefined}
+                onContextMenu={own && id && onMessageMenu ? (event) => onMessageMenu(event, message) : undefined}
+                onKeyDown={own && id && onMessageMenu ? (event) => {
                   if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) onMessageMenu(event, message);
                 } : undefined}
                 data-highlighted={highlightedIndex === startIndex + index}>
@@ -67,6 +67,7 @@ export function ChatMessage({ sender, avatar, role, messages, startIndex = 0, hi
                   aria-label={`Ampliar imagen enviada por ${name}`}><img className="chat-message__image" src={image} alt="" /></button>
                   : file ? <ChatFile file={file} /> : <div className="chat-message__text"><LinkedText text={text} /></div>}
                 {edited && <small className="chat-message__time">Editado</small>}
+                {message.pending && <small className="chat-message__time">Pendiente de entrega</small>}
                 {sent && sent.iso.slice(0, 16) !== previous?.iso.slice(0, 16)
                   && <time className="chat-message__time" dateTime={sent.iso}>{sent.label}</time>}
               </div>

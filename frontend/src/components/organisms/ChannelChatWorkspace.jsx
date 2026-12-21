@@ -5,12 +5,13 @@ import { AnchoredPopover } from '../atoms/AnchoredPopover';
 import { ChatHistory } from './ChatHistory';
 import { linksInText } from './chatLinks';
 import { ChatFile } from '../molecules/ChatFile';
-import { isChatImage } from './chatAttachments';
+import { attachmentLimitMessage, fitsChatAttachmentLimit } from './chatAttachments';
 import { ChatMessageDialogs } from './ChatMessageDialogs';
 
 const icons = {
   search: 'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-2 5 6 6',
   history: 'M4 5v5h5M4 10a8 8 0 1 1 1 8m7-11v5l3 2',
+  close: 'm6 6 12 12M18 6 6 18',
   files: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6',
   images: 'M3 4h18v16H3zM3 16l5-5 4 4 4-6 5 6M8 8h.01',
   links: 'm10 14 4-4m-5 6-2 2a4 4 0 0 1-6-6l4-4m10 0 2-2a4 4 0 0 1 6 6l-4 4',
@@ -26,7 +27,7 @@ export function TextRoomIcon({ room }) {
   return <span aria-hidden="true">{icon}</span>;
 }
 
-export function ChannelChatWorkspace({ room, messages, avatars, rolesByName, onSendAttachment, onChangeMessage, children }) {
+export function ChannelChatWorkspace({ room, messages, avatars, rolesByName, onSendAttachment, onChangeMessage, onCloseChat, children }) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState(null);
   const [highlight, setHighlight] = useState(null);
@@ -58,8 +59,8 @@ export function ChannelChatWorkspace({ room, messages, avatars, rolesByName, onS
 
   const addAttachments = (files) => {
     if (!files.length || !onSendAttachment) return;
-    const accepted = files.filter((file) => file.size <= (isChatImage(file) ? 16 : 2) * 1024 * 1024);
-    setAttachmentError(accepted.length === files.length ? '' : 'Límite por adjunto: 16 MiB para imágenes y 2 MiB para otros archivos.');
+    const accepted = files.filter(fitsChatAttachmentLimit);
+    setAttachmentError(accepted.length === files.length ? '' : attachmentLimitMessage);
     const items = accepted.map((file) => ({ id: nextAttachment.current++, file }));
     setAttachments((current) => [...current, ...items]);
   };
@@ -142,8 +143,8 @@ export function ChannelChatWorkspace({ room, messages, avatars, rolesByName, onS
           }} />
           {query && <Button size="sm" variant="ghost" aria-label="Limpiar búsqueda" onClick={() => setQuery('')}>×</Button>}
         </div>
-        <AnchoredPopover label="Historial compartido" className="channel-chat-menu" triggerClassName="channel-chat-menu-trigger"
-          trigger={<><ChatIcon name="history" /><span>Historial compartido</span><span aria-hidden="true">⌄</span></>}>
+        <AnchoredPopover label="Historial" className="channel-chat-menu" triggerClassName="channel-chat-menu-trigger"
+          trigger={<><ChatIcon name="history" /><span>Historial</span><span aria-hidden="true">⌄</span></>}>
           {(close) => Object.entries(categories).map(([id, label]) => (
             <Button key={id} variant="ghost" size="sm" onClick={() => {
               setCategory(id);
@@ -153,6 +154,8 @@ export function ChannelChatWorkspace({ room, messages, avatars, rolesByName, onS
             }}><ChatIcon name={id} />{label}</Button>
           ))}
         </AnchoredPopover>
+        <Button className="context-icon-button" variant="ghost" size="sm" aria-label="Cerrar chat"
+          title="Cerrar chat" onClick={onCloseChat}><ChatIcon name="close" /></Button>
       </div>
       <div className="channel-chat-drop-area" data-dragging={dragging}
         onDragEnter={(event) => {

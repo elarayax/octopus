@@ -83,6 +83,11 @@ export function FriendsSidebar({ users, search, onSearch, connection }) {
 }
 
 export function FriendsWorkspace({ users }) {
+  const groups = [
+    { label: 'Conectados', presence: 'online' },
+    { label: 'Ausentes', presence: 'away' },
+    { label: 'Desconectados', presence: 'offline' },
+  ];
   return (
     <main className="friends-workspace" aria-label="Red de Amigos P2P">
       <div className="friends-request">
@@ -90,8 +95,14 @@ export function FriendsWorkspace({ users }) {
         <label className="workspace-label">Código P2P<Input placeholder="Ej. VLR24P" /></label>
         <Button variant="success" size="sm" disabled>Enviar solicitud</Button>
       </div>
-      <div className="friends-cards">
-        {users.map((user) => (
+      {groups.map(({ label, presence }) => {
+        const contacts = users.filter((user) => getPresence(user) === presence);
+        if (!contacts.length) return null;
+        return (
+          <section key={presence} aria-labelledby={`friends-workspace-${presence}`}>
+            <h3 className="workspace-label" id={`friends-workspace-${presence}`}>{label} · {contacts.length}</h3>
+            <div className="friends-cards">
+              {contacts.map((user) => (
           <article className="friends-card" key={user.self ? 'self' : user.code}>
             <div className="friends-card__heading">
               <FriendIdentity user={user} />
@@ -99,8 +110,11 @@ export function FriendsWorkspace({ users }) {
             </div>
             <Button size="sm" className="friends-card__action" disabled>Enviar mensaje directo</Button>
           </article>
-        ))}
-      </div>
+              ))}
+            </div>
+          </section>
+        );
+      })}
       {users.length === 0 && <p className="workspace-hint">Sin coincidencias.</p>}
     </main>
   );

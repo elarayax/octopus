@@ -17,7 +17,7 @@ const navigation = [
   { id: 'settings', label: 'Configuración', icon: 'm10 3-.6 2.5-1.8 1-2.5-.8-2 3.4L5 11v2l-1.9 1.9 2 3.4 2.5-.8 1.8 1L10 21h4l.6-2.5 1.8-1 2.5.8 2-3.4L19 13v-2l1.9-1.9-2-3.4-2.5.8-1.8-1L14 3h-4Zm5 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z' },
 ];
 
-export function MainLayout({ layout, header, status, panels, chat, friends, profileView, voiceRooms, selectedVoiceRoom, onSelectVoiceRoom, voiceDock, leaveChannel, onManageChannel, textRooms, selectedChat, onSelectTextChat, onReloadMods, onOpenMods }) {
+export function MainLayout({ layout, header, status, panels, chat, friends, serverStarted, connectedCount, profileView, voiceRooms, selectedVoiceRoom, onSelectVoiceRoom, voiceDock, leaveChannel, onManageChannel, textRooms, selectedChat, onSelectTextChat, onReloadMods, onOpenMods }) {
   const { sidebarPosition = 'left', panels: enabled = {} } = layout;
   const [section, setSection] = useState('channels');
   const [railExpanded, setRailExpanded] = useState(false);
@@ -26,6 +26,9 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
   const [contextPeek, setContextPeek] = useState(false);
   const contextToggle = useRef(null);
   const contextOpen = contextPinned || contextHovered || contextPeek;
+  useEffect(() => {
+    if (serverStarted) setContextPeek(true);
+  }, [serverStarted]);
   const [friendSearch, setFriendSearch] = useState('');
   const [directSearch, setDirectSearch] = useState('');
   const [directCode, setDirectCode] = useState('');
@@ -208,7 +211,7 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
           }}>
           {!contextPinned && (
             <Button ref={contextToggle} className="channel-context__trigger" variant="ghost" size="sm" title="Panel del canal"
-              aria-label="Panel del canal" aria-controls="channel-context-panel" aria-expanded={contextOpen}
+              aria-label={`Panel del canal · ${connectedCount} conectados`} aria-controls="channel-context-panel" aria-expanded={contextOpen}
               onClick={() => setContextPeek((open) => !open)}>
               ‹
             </Button>

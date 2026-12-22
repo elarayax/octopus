@@ -43,13 +43,18 @@ export function useChannels({ onSwitch, notify, connectedCodes = [], serverReady
     };
     const off3 = EventsOn('peer_connected', clearConnecting);
     const off4 = EventsOn('peer_disconnected', clearConnecting);
+    const off5 = EventsOn('peer_connection_timeout', (code) => {
+      clearConnecting(code);
+      notify(`No se pudo conectar al canal ${code}. Comprueba que el anfitrión haya iniciado su servidor y que el ID sea correcto.`, 'error');
+    });
     return () => {
       off1();
       off2();
       off3();
       off4();
+      off5();
     };
-  }, [refresh]);
+  }, [refresh, notify]);
 
   const switchTo = useCallback(
     async (codigo) => {

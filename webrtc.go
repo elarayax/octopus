@@ -136,17 +136,25 @@ func newPeerConnection() (*webrtc.PeerConnection, error) {
 }
 
 func getRTCConfig() webrtc.Configuration {
-	return webrtc.Configuration{
-		ICEServers: []webrtc.ICEServer{
-			{
-				URLs: []string{
-					"stun:stun.l.google.com:19302",
-					"stun:stun1.l.google.com:19302",
-					"stun:stun2.l.google.com:19302",
-				},
+	config := webrtc.Configuration{
+		ICEServers: []webrtc.ICEServer{{
+			URLs: []string{
+				"stun:stun.l.google.com:19302",
+				"stun:stun1.l.google.com:19302",
+				"stun:stun2.l.google.com:19302",
 			},
-		},
+		}},
 	}
+	turnURL := strings.TrimSpace(os.Getenv("OCTOPUS_TURN_URL"))
+	turnUser := os.Getenv("OCTOPUS_TURN_USERNAME")
+	turnPassword := os.Getenv("OCTOPUS_TURN_PASSWORD")
+	if (strings.HasPrefix(turnURL, "turn:") || strings.HasPrefix(turnURL, "turns:")) &&
+		turnUser != "" && turnPassword != "" {
+		config.ICEServers = append(config.ICEServers, webrtc.ICEServer{
+			URLs: []string{turnURL}, Username: turnUser, Credential: turnPassword,
+		})
+	}
+	return config
 }
 
 func (a *App) StartServer(port string) string {
@@ -234,17 +242,18 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 			a.sendVoiceSpaces(remoteID)
 			a.sendMemberRolesTo(dc)
 			a.sendAvatarTo(dc)
-			// Presentarle también los demás usuarios conocidos (topología
-			// estrella: los clientes no se hablan directo entre ellos)
-			a.sendKnownPeersTo(dc)
+			// El anfitrión entrega el estado del canal al invitado.
+			a.mu.Lock()
+			isHost := a.isHost
+			a.mu.Unlock()
+			if isHost {
+				a.sendKnownPeersTo(dc)
+			}
 			// Sincronizar historiales: ambos lados piden y responden
 			if raw, err := json.Marshal(Packet{Type: "history_req", Code: a.myCode}); err == nil {
 				_ = dc.SendText(string(raw))
 			}
-			// El host comparte la identidad del canal
-			a.mu.Lock()
-			isHost := a.isHost
-			a.mu.Unlock()
+			// El host comparte la identidad del canal.
 			if isHost {
 				a.broadcastChannelInfo(a.GetChannelInfo())
 			}
@@ -291,6 +300,9 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 				}
 			}
 			a.handlePacket(remoteID, pkt)
+			if pkt.Type == "roster" {
+				return
+			}
 
 			// Retransmitir a los demás peers por el canal adecuado
 			a.mu.Lock()
@@ -477,9 +489,12 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 			break
 		}
 		a.mu.Lock()
-		_, directo := a.peers[code]
+		session := a.peers[code]
+		directo := session != nil && session.dc != nil && session.dc.ReadyState() == webrtc.DataChannelStateOpen
 		if pkt.Online || directo {
 			a.onlineSet[code] = true
+		} else {
+			delete(a.onlineSet, code)
 		}
 		a.mu.Unlock()
 		a.upsertMiembro(code, pkt.Sender, pkt.Avatar)
@@ -884,6 +899,7 @@ func (a *App) expirePendingPeer(id string, pc *webrtc.PeerConnection) {
 
 	_ = pc.Close()
 	runtime.EventsEmit(a.ctx, "peer_disconnected", id)
+	runtime.EventsEmit(a.ctx, "peer_connection_timeout", id)
 }
 
 func (a *App) ConnectToPeer(input string) string {

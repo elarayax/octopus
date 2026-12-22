@@ -72,7 +72,8 @@ export default function ChatPage() {
   const [previewsByCode, setPreviewsByCode] = useState({});
   const activeCode = channels.selectedCode;
   const ownsChannel = Boolean(activeCode && (activeCode === 'LOCAL' || activeCode === channels.personalCode));
-  const simulatedMembers = activeCode && activeCode === channels.personalCode ? previewBots : [];
+  const simulatedMembers = import.meta.env.DEV && import.meta.env.VITE_OCTOPUS_VOICE_PREVIEW_BOTS === '1' &&
+    activeCode && activeCode === channels.personalCode ? previewBots : [];
   const adminSection = adminView?.code === activeCode ? adminView.section : null;
   const setAdminSection = (section, item) => setAdminView(section ? { code: activeCode, section, item } : null);
   const [defaultPreview] = useState(initialAdminPreview);
@@ -305,6 +306,8 @@ export default function ChatPage() {
       <MainLayout
         layout={mods.layout}
         friends={users.users.map((user) => user.self ? { ...user, code: channels.personalCode, voiceStatus: presence } : user)}
+        serverStarted={Boolean(p2p.nodeInfo.code)}
+        connectedCount={channelMembers.filter((user) => user.online).length}
         profileView={{
           username: profile.username,
           avatar: profile.avatar,
@@ -361,7 +364,7 @@ export default function ChatPage() {
           voice: (
             <VoicePanel call={displayedCall} room={displayedRoom} profile={profile} participants={voiceParticipants} presence={presence} video={video} screen={screen} />
           ),
-          users: (onDirect) => <UsersPanel {...memberPanel} users={[...channelMembers, ...simulatedMembers]} onDirect={onDirect} onManage={ownsChannel ? () => setAdminSection('members') : undefined} />,
+          users: (onDirect) => <UsersPanel {...memberPanel} users={channelMembers} onDirect={onDirect} onManage={ownsChannel ? () => setAdminSection('members') : undefined} />,
           connection: <ConnectionPanel connect={p2p.connect} />,
           nodeInfo: <NodeInfoCard code={channels.personalCode} onCopy={copyId} />,
         }}

@@ -322,7 +322,7 @@ func (a *App) GetUsers() []UserEntry {
 
 	var activos, inactivos []UserEntry
 	for _, m := range a.getMiembros() {
-		if m.Codigo == ownCode || m.Nombre == own {
+		if m.Codigo == ownCode {
 			continue
 		}
 		avatar := ""

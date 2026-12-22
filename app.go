@@ -220,6 +220,7 @@ func (a *App) SwitchToCanal(codigo string) string {
 		id = a.upsertCanal(codigo, info.Nombre, info.Subtitulo, info.Icono)
 	}
 	a.currentChannelID = id
+	a.isHost = a.myCode != "" && codigo == a.myCode
 	a.mu.Unlock()
 
 	runtime.WindowSetTitle(a.ctx, info.Nombre)

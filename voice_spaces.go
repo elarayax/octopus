@@ -170,9 +170,13 @@ func (a *App) JoinVoiceSpace(channel, space string) error {
 		return nil
 	}
 	session := a.peers[channel]
-	if session == nil {
+	if session == nil || session.dc == nil || session.dc.ReadyState() != webrtc.DataChannelStateOpen {
 		a.mu.Unlock()
-		return errors.New("Conéctate al anfitrión para entrar a la sala.")
+		return errors.New("Conéctate al canal por ID y espera a que se establezca la conexión antes de entrar a voz.")
+	}
+	if a.voiceJoinReply != nil {
+		a.mu.Unlock()
+		return errors.New("Ya hay una solicitud de ingreso a voz en curso.")
 	}
 	reply := make(chan string, 1)
 	token := strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -188,7 +192,13 @@ func (a *App) JoinVoiceSpace(channel, space string) error {
 		}
 		a.mu.Unlock()
 	}()
-	sendVoicePresence(ch, Packet{Type: "voice_space_enter", Room: channel, VoiceSpace: space, Kind: token})
+	request, err := json.Marshal(Packet{Type: "voice_space_enter", Room: channel, VoiceSpace: space, Kind: token})
+	if err != nil {
+		return err
+	}
+	if err := ch.SendText(string(request)); err != nil {
+		return errors.New("Se perdió la conexión con el anfitrión al solicitar el acceso a voz.")
+	}
 	select {
 	case message := <-reply:
 		if message != "" {
@@ -239,11 +249,14 @@ func (a *App) handleVoiceSpacePacket(remoteID string, packet Packet) bool {
 	case "voice_space_enter":
 		a.mu.Lock()
 		session := a.peers[remoteID]
-		if !a.isHost || packet.Room != a.myCode || session == nil {
+		if packet.Room != a.myCode || session == nil {
 			a.mu.Unlock()
 			return true
 		}
-		response := a.voiceAdmissionLocked(packet.Room, packet.VoiceSpace, remoteID)
+		response := "El anfitrión debe volver a seleccionar su canal personal para admitir participantes de voz."
+		if a.isHost {
+			response = a.voiceAdmissionLocked(packet.Room, packet.VoiceSpace, remoteID)
+		}
 		if response == "" {
 			if a.voiceReservations == nil {
 				a.voiceReservations = make(map[string]voiceReservation)

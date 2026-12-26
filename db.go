@@ -338,16 +338,6 @@ type CanalEntry struct {
 	UltimaVez string `json:"ultimaVez"`
 }
 
-func (a *App) saveMessage(sender, text string) {
-	a.saveMessageKind(sender, text, "text", "")
-}
-
-// saveMessageKind guarda un mensaje en el canal activo; si creadoEn viene con
-// valor (sync de historial) conserva la fecha original
-func (a *App) saveMessageKind(sender, contenido, kind, creadoEn string) {
-	a.saveMessageFull(sender, contenido, kind, creadoEn, "", "")
-}
-
 // newMsgID genera el uid de un mensaje (16 hex): es el mismo en todos los peers
 func newMsgID() string {
 	b := make([]byte, 8)
@@ -355,41 +345,60 @@ func newMsgID() string {
 	return hex.EncodeToString(b)
 }
 
-// saveMessageFull guarda un mensaje con su uid y (opcional) el uid al que
-// responde. Si uid viene vacío se genera uno local. Devuelve el uid guardado.
-func (a *App) saveMessageFull(sender, contenido, kind, creadoEn, uid, replyTo string) string {
+// saveMessageFull recibe el canal de destino explícitamente, incluso si cambia
+// la selección de la interfaz durante la operación.
+func (a *App) saveMessageFull(channelID int, sender, contenido, kind, creadoEn, uid, replyTo string) (string, error) {
 	if uid == "" {
 		uid = newMsgID()
 	}
-	if a.db == nil {
-		return uid
-	}
-	if a.currentChannelID == 0 {
-		a.currentChannelID = 1
+	if a.db == nil || channelID == 0 {
+		return "", fmt.Errorf("base de datos o canal no disponible")
 	}
 
-	_, _ = a.db.Exec(`INSERT OR IGNORE INTO usuario (id, nombre) VALUES (?, ?)`, sender, sender)
+	tx, err := a.db.Begin()
+	if err != nil {
+		return "", fmt.Errorf("iniciar guardado: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO usuario (id, nombre) VALUES (?, ?)`, sender, sender); err != nil {
+		return "", fmt.Errorf("guardar usuario: %w", err)
+	}
 	if creadoEn != "" {
-		_, _ = a.db.Exec(
+		_, err = tx.Exec(
 			`INSERT INTO mensaje (contenido, tipo, uid, responde_a, id_canal, id_usuario, creado_en) VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?)`,
-			contenido, kind, uid, replyTo, a.currentChannelID, sender, creadoEn,
+			contenido, kind, uid, replyTo, channelID, sender, creadoEn,
 		)
 	} else {
-		_, _ = a.db.Exec(
+		_, err = tx.Exec(
 			`INSERT INTO mensaje (contenido, tipo, uid, responde_a, id_canal, id_usuario) VALUES (?, ?, ?, NULLIF(?, ''), ?, ?)`,
-			contenido, kind, uid, replyTo, a.currentChannelID, sender,
+			contenido, kind, uid, replyTo, channelID, sender,
 		)
 	}
-	return uid
+	if err != nil {
+		return "", fmt.Errorf("guardar mensaje: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("confirmar guardado: %w", err)
+	}
+	return uid, nil
+}
+
+// Retira la copia provisional si no se pudo enviar el mensaje.
+func (a *App) removeUnsentMessage(channelID int, uid string) error {
+	if a.db == nil || channelID == 0 || uid == "" {
+		return fmt.Errorf("base de datos o mensaje no disponible")
+	}
+	_, err := a.db.Exec(`DELETE FROM mensaje WHERE id_canal = ? AND uid = ?`, channelID, uid)
+	return err
 }
 
 // messageUIDExists: ¿ya tenemos un mensaje con este uid?
-func (a *App) messageUIDExists(uid string) bool {
-	if a.db == nil || uid == "" {
+func (a *App) messageUIDExists(channelID int, uid string) bool {
+	if a.db == nil || channelID == 0 || uid == "" {
 		return false
 	}
 	var n int
-	_ = a.db.QueryRow(`SELECT COUNT(*) FROM mensaje WHERE uid = ?`, uid).Scan(&n)
+	_ = a.db.QueryRow(`SELECT COUNT(*) FROM mensaje WHERE id_canal = ? AND uid = ?`, channelID, uid).Scan(&n)
 	return n > 0
 }
 
@@ -448,28 +457,13 @@ func (a *App) loadReactions(canalID int) map[string]map[string][]string {
 	return out
 }
 
-// messageExists: dedupe para la fusión de historiales (dentro del canal activo)
-func (a *App) messageExists(sender, contenido, creadoEn string) bool {
-	if a.db == nil {
-		return false
-	}
-	var n int
-	_ = a.db.QueryRow(
-		`SELECT COUNT(*) FROM mensaje WHERE id_canal = ? AND id_usuario = ? AND contenido = ? AND strftime('%Y-%m-%d %H:%M:%S', creado_en) = ?`,
-		a.currentChannelID, sender, contenido, creadoEn,
-	).Scan(&n)
-	return n > 0
-}
-
 func (a *App) GetChatHistory() []Message {
-	if a.db == nil {
+	channelID, channelCode := a.activeChannel()
+	if channelID == 0 {
 		return []Message{}
 	}
-	if a.currentChannelID == 0 {
-		a.currentChannelID = 1
-	}
 
-	reactions := a.loadReactions(a.currentChannelID)
+	reactions := a.loadReactions(channelID)
 
 	rows, err := a.db.Query(`
 		SELECT id_usuario, contenido, tipo, strftime('%Y-%m-%d %H:%M:%S', creado_en),
@@ -477,7 +471,7 @@ func (a *App) GetChatHistory() []Message {
 		FROM mensaje
 		WHERE id_canal = ?
 		ORDER BY creado_en ASC, id ASC
-	`, a.currentChannelID)
+	`, channelID)
 	if err != nil {
 		return []Message{}
 	}
@@ -488,6 +482,7 @@ func (a *App) GetChatHistory() []Message {
 		var msg Message
 		var contenido string
 		if err := rows.Scan(&msg.Sender, &contenido, &msg.Kind, &msg.Time, &msg.ID, &msg.ReplyTo); err == nil {
+			msg.ChannelCode = channelCode
 			msg.Reactions = reactions[msg.ID]
 			if msg.Kind == "image" {
 				msg.Image = "data:image/webp;base64," + contenido
@@ -505,28 +500,42 @@ func (a *App) GetChatHistory() []Message {
 // bajo el tope SCTP de 4 MB negociado)
 const historyBudget = 1500 * 1024
 
-// exportHistory devuelve los mensajes más recientes del canal activo que caben
-// en el presupuesto, en formato JSON listo para enviar en un Packet
-func (a *App) exportHistory() string {
-	if a.db == nil {
-		return "[]"
-	}
-	if a.currentChannelID == 0 {
-		a.currentChannelID = 1
-	}
-
-	reactions := a.loadReactions(a.currentChannelID)
-
-	rows, err := a.db.Query(`
-		SELECT id_usuario, contenido, tipo, strftime('%Y-%m-%d %H:%M:%S', creado_en),
-		       COALESCE(uid, ''), COALESCE(responde_a, '')
-		FROM mensaje
-		WHERE id_canal = ?
-		ORDER BY id DESC
-		LIMIT 500
-	`, a.currentChannelID)
+// exportHistory conserva la primera página para clientes anteriores.
+func (a *App) exportHistory(channelID int) string {
+	history, _, err := a.exportHistoryRange(channelID, 0, true)
 	if err != nil {
 		return "[]"
+	}
+	return history
+}
+
+// exportHistoryPage usa el id local como cursor exclusivo. El presupuesto
+// incluye el escape adicional que requiere History dentro del paquete JSON.
+func (a *App) exportHistoryPage(channelID int, after int64) (string, int64, error) {
+	return a.exportHistoryRange(channelID, after, false)
+}
+
+func (a *App) exportHistoryRange(channelID int, cursor int64, newestFirst bool) (string, int64, error) {
+	if a.db == nil || channelID == 0 {
+		return "[]", 0, fmt.Errorf("base de datos o canal no disponible")
+	}
+
+	reactions := a.loadReactions(channelID)
+
+	comparison, order := ">", "ASC"
+	if newestFirst {
+		comparison, order = "<", "DESC"
+	}
+	rows, err := a.db.Query(fmt.Sprintf(`
+		SELECT id, id_usuario, contenido, tipo, strftime('%%Y-%%m-%%d %%H:%%M:%%S', creado_en),
+		       COALESCE(uid, ''), COALESCE(responde_a, '')
+		FROM mensaje
+		WHERE id_canal = ? AND (? = 0 OR id %s ?)
+		ORDER BY id %s
+		LIMIT 501
+	`, comparison, order), channelID, cursor, cursor)
+	if err != nil {
+		return "", 0, err
 	}
 	defer rows.Close()
 
@@ -542,47 +551,62 @@ func (a *App) exportHistory() string {
 	}
 
 	var msgs []syncMsg
-	size := 2 // corchetes del array
+	var lastID, next int64
+	size := 2
 	for rows.Next() {
 		var m syncMsg
-		if err := rows.Scan(&m.Sender, &m.Body, &m.Kind, &m.Time, &m.UID, &m.Reply); err != nil {
-			continue
+		var id int64
+		if err := rows.Scan(&id, &m.Sender, &m.Body, &m.Kind, &m.Time, &m.UID, &m.Reply); err != nil {
+			return "", 0, err
 		}
 		m.Reactions = reactions[m.UID]
-		entry := len(m.Sender) + len(m.Body) + len(m.Kind) + len(m.Time) + len(m.UID) + len(m.Reply) + 60
-		for emoji, who := range m.Reactions {
-			entry += len(emoji) + 8
-			for _, w := range who {
-				entry += len(w) + 3
-			}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			return "", 0, err
 		}
-		if size+entry > historyBudget && len(msgs) > 0 {
+		escaped, err := json.Marshal(string(raw))
+		if err != nil {
+			return "", 0, err
+		}
+		entry := len(escaped) - 2 + 1
+		if len(msgs) > 0 && (len(msgs) >= 500 || size+entry > historyBudget) {
+			next = lastID
 			break
 		}
 		size += entry
+		lastID = id
 		msgs = append(msgs, m)
 	}
-
-	// Invertir: quedaron DESC y los queremos cronológicos
-	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
-		msgs[i], msgs[j] = msgs[j], msgs[i]
+	if err := rows.Err(); err != nil {
+		return "", 0, err
 	}
 
+	if newestFirst {
+		for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+			msgs[i], msgs[j] = msgs[j], msgs[i]
+		}
+	}
+
+	if msgs == nil {
+		msgs = []syncMsg{}
+	}
 	raw, err := json.Marshal(msgs)
 	if err != nil {
-		return "[]"
+		return "", 0, err
 	}
-	return string(raw)
+	return string(raw), next, nil
 }
 
-// mergeHistory inserta los mensajes recibidos en el canal activo que no
+// mergeHistory inserta los mensajes recibidos en el canal indicado que no
 // existan localmente. Devuelve cuántos mensajes nuevos se incorporaron.
-func (a *App) mergeHistory(historyJSON string) int {
-	if a.db == nil || historyJSON == "" {
-		return 0
-	}
-	if a.currentChannelID == 0 {
-		a.currentChannelID = 1
+func (a *App) mergeHistory(channelID int, historyJSON string) int {
+	added, _ := a.mergeHistoryResult(channelID, historyJSON)
+	return added
+}
+
+func (a *App) mergeHistoryResult(channelID int, historyJSON string) (int, error) {
+	if a.db == nil || channelID == 0 || historyJSON == "" {
+		return 0, fmt.Errorf("historial o canal no disponible")
 	}
 
 	var msgs []struct {
@@ -595,7 +619,7 @@ func (a *App) mergeHistory(historyJSON string) int {
 		Reactions map[string][]string `json:"reactions"`
 	}
 	if err := json.Unmarshal([]byte(historyJSON), &msgs); err != nil {
-		return 0
+		return 0, err
 	}
 
 	added := 0 // mensajes nuevos + reacciones nuevas (cualquiera justifica recargar)
@@ -606,10 +630,13 @@ func (a *App) mergeHistory(historyJSON string) int {
 		if m.Kind != "image" {
 			m.Kind = "text"
 		}
-		// Dedupe por uid o, para mensajes antiguos (uid local distinto), por contenido+hora
-		exists := (m.UID != "" && a.messageUIDExists(m.UID)) || a.messageExists(m.Sender, m.Body, m.Time)
+		// Sin UID no se puede distinguir una retransmisión de otro mensaje
+		// legítimo idéntico. Se conserva cada entrada y se le asigna un UID local.
+		exists := m.UID != "" && a.messageUIDExists(channelID, m.UID)
 		if !exists {
-			a.saveMessageFull(m.Sender, m.Body, m.Kind, m.Time, m.UID, m.Reply)
+			if _, err := a.saveMessageFull(channelID, m.Sender, m.Body, m.Kind, m.Time, m.UID, m.Reply); err != nil {
+				return added, err
+			}
 			added++
 		}
 		if m.UID != "" {
@@ -626,5 +653,5 @@ func (a *App) mergeHistory(historyJSON string) int {
 			}
 		}
 	}
-	return added
+	return added, nil
 }

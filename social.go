@@ -11,16 +11,20 @@ import (
 
 // broadcastPacket envía un paquete por el canal de chat a todos los peers directos
 func (a *App) broadcastPacket(pkt Packet) int {
+	_, code := a.activeChannel()
+	return a.broadcastPacketToChannel(pkt, code)
+}
+
+func (a *App) broadcastPacketToChannel(pkt Packet, code string) int {
+	if code == "" {
+		return 0
+	}
+	pkt.Room = code
 	raw, err := json.Marshal(pkt)
 	if err != nil {
 		return 0
 	}
-	a.mu.Lock()
-	sessions := make([]*PeerSession, 0, len(a.peers))
-	for _, s := range a.peers {
-		sessions = append(sessions, s)
-	}
-	a.mu.Unlock()
+	sessions := a.sessionsForChannel(code)
 
 	sent := 0
 	for _, s := range sessions {
@@ -40,24 +44,28 @@ func (a *App) ReactToMessage(msgID, emoji string) string {
 	if msgID == "" || emoji == "" || len(emoji) > 32 {
 		return "Error: reacción inválida"
 	}
+	channelID, channelCode := a.activeChannel()
+	if !a.messageUIDExists(channelID, msgID) {
+		return "Error: mensaje no encontrado en el canal activo"
+	}
 	a.mu.Lock()
 	me := a.username
 	code := a.myCode
 	a.mu.Unlock()
 
 	add := !a.hasReaction(msgID, me, emoji)
-	a.applyReaction(msgID, me, emoji, add)
-	a.broadcastPacket(Packet{Type: "reaction", Sender: me, Code: code, MsgID: msgID, Emoji: emoji, Add: add})
+	a.applyReaction(msgID, me, emoji, add, channelCode)
+	a.broadcastPacketToChannel(Packet{Type: "reaction", Sender: me, Code: code, MsgID: msgID, Emoji: emoji, Add: add}, channelCode)
 	return "OK"
 }
 
 // applyReaction guarda la reacción (propia o recibida) y avisa a la UI
-func (a *App) applyReaction(msgID, user, emoji string, add bool) {
+func (a *App) applyReaction(msgID, user, emoji string, add bool, channelCode string) {
 	if msgID == "" || user == "" || emoji == "" || len(emoji) > 32 {
 		return
 	}
 	a.setReaction(msgID, user, emoji, add)
-	runtime.EventsEmit(a.ctx, "reaction", msgID, emoji, user, add)
+	runtime.EventsEmit(a.ctx, "reaction", msgID, emoji, user, add, channelCode)
 }
 
 // ---------- Estado de la llamada de voz ----------

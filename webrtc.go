@@ -30,11 +30,59 @@ var vercelClient = &http.Client{
 }
 
 type PeerSession struct {
-	id  string
-	pc  *webrtc.PeerConnection
-	dc  *webrtc.DataChannel // texto: fiable y ordenado
-	dca *webrtc.DataChannel // audio: no fiable, sin orden (baja latencia)
-	dcv *webrtc.DataChannel // video: no fiable, sin orden (frames JPEG)
+	id          string
+	channelCode string // canal al que pertenece esta conexión; no cambia al navegar
+	channelID   int
+	pc          *webrtc.PeerConnection
+	dc          *webrtc.DataChannel // texto: fiable y ordenado
+	dca         *webrtc.DataChannel // audio: no fiable, sin orden (baja latencia)
+	dcv         *webrtc.DataChannel // video: no fiable, sin orden (frames JPEG)
+	historyMu   sync.Mutex
+	historyPart historyAssembly
+}
+
+// Evita consultar SQLite por cada fragmento de audio o cuadro de video.
+func (a *App) sessionsForActiveChannel() (string, []*PeerSession) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var code string
+	var sessions []*PeerSession
+	for _, session := range a.peers {
+		if session != nil && session.channelID != 0 && session.channelID == a.currentChannelID {
+			code = session.channelCode
+			sessions = append(sessions, session)
+		}
+	}
+	return code, sessions
+}
+
+func (a *App) sessionsForChannel(code string) []*PeerSession {
+	if code == "" {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var sessions []*PeerSession
+	for _, session := range a.peers {
+		if session != nil && session.channelCode == code {
+			sessions = append(sessions, session)
+		}
+	}
+	return sessions
+}
+
+// channelForPacket resuelve el destino a partir de la conexión que lo recibió.
+func (a *App) channelForPacket(session *PeerSession, pkt Packet) int {
+	if session == nil || session.channelCode == "" || (pkt.Room != "" && pkt.Room != session.channelCode) {
+		return 0
+	}
+	a.mu.Lock()
+	current := a.peers[session.id] == session
+	a.mu.Unlock()
+	if !current {
+		return 0
+	}
+	return session.channelID
 }
 
 func generateRoomCode() string {
@@ -222,7 +270,9 @@ func (a *App) pollMailbox(stopChan <-chan struct{}) {
 	}
 }
 
-func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
+func (a *App) setupDataChannel(session *PeerSession, dc *webrtc.DataChannel) {
+	remoteID := session.id
+	channelCode := session.channelCode
 	isChat := dc.Label() == "chat"
 
 	dc.OnOpen(func() {
@@ -237,15 +287,18 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 			// Decirle si estoy en la llamada de voz
 			a.sendCallStateTo(dc)
 			// Sincronizar historiales: ambos lados piden y responden
-			if raw, err := json.Marshal(Packet{Type: "history_req", Code: a.myCode}); err == nil {
+			a.mu.Lock()
+			myCode := a.myCode
+			a.mu.Unlock()
+			if raw, err := json.Marshal(Packet{Type: "history_req", Code: myCode, Room: channelCode, HistoryPaging: true}); err == nil {
 				_ = dc.SendText(string(raw))
 			}
 			// El host comparte la identidad del canal
 			a.mu.Lock()
-			isHost := a.isHost
+			isHost := channelCode != "" && channelCode == a.myCode
 			a.mu.Unlock()
 			if isHost {
-				a.broadcastChannelInfo(a.GetChannelInfo())
+				a.sendChannelInfoTo(dc, channelCode)
 			}
 		}
 	})
@@ -255,7 +308,17 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 		if err := json.Unmarshal(msg.Data, &pkt); err != nil {
 			return
 		}
-		a.handlePacket(remoteID, pkt)
+		// Los clientes anteriores no envían room. En ese caso se usa el canal
+		// de la conexión, nunca el canal seleccionado en la interfaz.
+		channelID := a.channelForPacket(session, pkt)
+		if channelID == 0 {
+			return
+		}
+		a.handlePacket(session, channelID, pkt)
+		// Estas solicitudes y respuestas pertenecen a la conexión directa.
+		if pkt.Type == "history_req" || pkt.Type == "history" || pkt.Type == "channel" {
+			return
+		}
 
 		// Retransmitir a los demás peers por el canal adecuado (topología
 		// estrella). Copiamos la lista bajo el lock y enviamos FUERA de él:
@@ -263,11 +326,11 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 		// SendVideo y todo lo demás (la voz se acumularía detrás del video).
 		a.mu.Lock()
 		targets := make([]*PeerSession, 0, len(a.peers))
-		for id, session := range a.peers {
-			if id == remoteID {
+		for id, target := range a.peers {
+			if id == remoteID || target == nil || target.channelCode != channelCode {
 				continue
 			}
-			targets = append(targets, session)
+			targets = append(targets, target)
 		}
 		a.mu.Unlock()
 
@@ -373,26 +436,35 @@ func (a *App) sendKnownPeersTo(dc *webrtc.DataChannel) {
 	}
 }
 
-// broadcastChannelInfo envía la identidad del canal a todos los peers
-func (a *App) broadcastChannelInfo(info ChannelInfo) {
+// sendChannelInfoTo comparte la identidad del canal de esta conexión.
+func (a *App) sendChannelInfoTo(dc *webrtc.DataChannel, channelCode string) {
+	id := a.canalIDByCodigo(channelCode)
+	if id == 0 {
+		return
+	}
+	info := a.channelInfoByID(id)
 	raw, err := json.Marshal(info)
 	if err != nil {
 		return
 	}
-	a.mu.Lock()
-	myCode := a.myCode
-	sessions := make([]*PeerSession, 0, len(a.peers))
-	for _, s := range a.peers {
-		sessions = append(sessions, s)
-	}
-	a.mu.Unlock()
-
-	pkt, err := json.Marshal(Packet{Type: "channel", Code: myCode, Channel: string(raw)})
+	pkt, err := json.Marshal(Packet{Type: "channel", Code: channelCode, Room: channelCode, Channel: string(raw)})
 	if err != nil {
 		return
 	}
 
-	for _, s := range sessions {
+	_ = dc.SendText(string(pkt))
+}
+
+func (a *App) broadcastChannelInfo(info ChannelInfo, channelCode string) {
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return
+	}
+	pkt, err := json.Marshal(Packet{Type: "channel", Code: channelCode, Room: channelCode, Channel: string(raw)})
+	if err != nil {
+		return
+	}
+	for _, s := range a.sessionsForChannel(channelCode) {
 		if s.dc != nil && s.dc.ReadyState() == webrtc.DataChannelStateOpen {
 			_ = s.dc.SendText(string(pkt))
 		}
@@ -400,19 +472,12 @@ func (a *App) broadcastChannelInfo(info ChannelInfo) {
 }
 
 // broadcastBye avisa a los demás peers que un usuario se fue
-func (a *App) broadcastBye(code string) {
-	a.mu.Lock()
-	sessions := make([]*PeerSession, 0, len(a.peers))
-	for _, s := range a.peers {
-		sessions = append(sessions, s)
-	}
-	a.mu.Unlock()
-
-	raw, err := json.Marshal(Packet{Type: "bye", Code: code})
+func (a *App) broadcastBye(code, channelCode string) {
+	raw, err := json.Marshal(Packet{Type: "bye", Code: code, Room: channelCode})
 	if err != nil {
 		return
 	}
-	for _, s := range sessions {
+	for _, s := range a.sessionsForChannel(channelCode) {
 		if s.dc != nil && s.dc.ReadyState() == webrtc.DataChannelStateOpen {
 			_ = s.dc.SendText(string(raw))
 		}
@@ -420,7 +485,9 @@ func (a *App) broadcastBye(code string) {
 }
 
 // handlePacket procesa los paquetes de control y chat recibidos
-func (a *App) handlePacket(remoteID string, pkt Packet) {
+func (a *App) handlePacket(session *PeerSession, channelID int, pkt Packet) {
+	remoteID := session.id
+	channelCode := session.channelCode
 	// Identificar al emisor: su código fijo o, si falta, el del canal directo
 	code := pkt.Code
 	if code == "" {
@@ -429,12 +496,17 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 
 	switch pkt.Type {
 	case "audio":
+		if !a.isActiveChannel(channelID) {
+			break
+		}
 		// Se emite junto al código del hablante: cada voz necesita su propio
 		// búfer de reproducción en el frontend (ver useAudioPlayback).
 		runtime.EventsEmit(a.ctx, "receive_audio", code, pkt.Audio)
 
 	case "video":
-		runtime.EventsEmit(a.ctx, "receive_video", pkt.Sender, pkt.Video, pkt.Kind)
+		if a.isActiveChannel(channelID) {
+			runtime.EventsEmit(a.ctx, "receive_video", pkt.Sender, pkt.Video, pkt.Kind)
+		}
 	case "voice_join":
 		if code != a.myCode {
 			a.mu.Lock()
@@ -509,7 +581,9 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 		a.mu.Unlock()
 		runtime.EventsEmit(a.ctx, "call_state", pkt.Sender, pkt.Online, pkt.Muted, pkt.Deafened)
 	case "reaction":
-		a.applyReaction(pkt.MsgID, pkt.Sender, pkt.Emoji, pkt.Add)
+		if a.messageUIDExists(channelID, pkt.MsgID) {
+			a.applyReaction(pkt.MsgID, pkt.Sender, pkt.Emoji, pkt.Add, channelCode)
+		}
 
 	case "bye":
 		a.mu.Lock()
@@ -524,52 +598,26 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 		runtime.EventsEmit(a.ctx, "peer_info", UserEntry{Name: "", Online: false})
 
 	case "channel":
-		// El host comparte la identidad del canal
+		// Actualizar el canal de la sesión sin cambiar la selección del usuario.
 		var info ChannelInfo
-		if err := json.Unmarshal([]byte(pkt.Channel), &info); err == nil && info.Nombre != "" {
-			a.mu.Lock()
-			a.currentChannelID = a.upsertCanal(code, info.Nombre, info.Subtitulo, info.Icono)
-			a.updateCanalInfo(a.currentChannelID, info.Nombre, info.Subtitulo, info.Icono)
-			a.mu.Unlock()
-			a.setTitle(info.Nombre)
-			runtime.EventsEmit(a.ctx, "channel_info", info)
-			runtime.EventsEmit(a.ctx, "channel_switched", code)
-		}
-
-	case "image":
-		if pkt.MsgID != "" && a.messageUIDExists(pkt.MsgID) {
-			break
-		}
-		dataURL := "data:image/webp;base64," + pkt.Image
-		uid := a.saveMessageFull(pkt.Sender, pkt.Image, "image", "", pkt.MsgID, pkt.ReplyTo)
-		runtime.EventsEmit(a.ctx, "receive_message", Message{
-			Sender:  pkt.Sender,
-			Kind:    "image",
-			Image:   dataURL,
-			ID:      uid,
-			ReplyTo: pkt.ReplyTo,
-		})
-
-	case "history_req":
-		// Responder con nuestro historial por el mismo canal
-		a.mu.Lock()
-		var dc *webrtc.DataChannel
-		if s, ok := a.peers[remoteID]; ok {
-			dc = s.dc
-		}
-		a.mu.Unlock()
-		if dc != nil && dc.ReadyState() == webrtc.DataChannelStateOpen {
-			raw, err := json.Marshal(Packet{Type: "history", History: a.exportHistory()})
-			if err == nil {
-				_ = dc.SendText(string(raw))
+		if err := json.Unmarshal([]byte(pkt.Channel), &info); err == nil && info.Nombre != "" && code == channelCode {
+			a.updateCanalInfo(channelID, info.Nombre, info.Subtitulo, info.Icono)
+			if _, active := a.activeChannel(); active == channelCode {
+				a.setTitle(info.Nombre)
+				runtime.EventsEmit(a.ctx, "channel_info", info)
 			}
 		}
 
-	case "history":
-		if added := a.mergeHistory(pkt.History); added > 0 {
-			fmt.Printf("Historial sincronizado: %d mensajes nuevos\n", added)
-			runtime.EventsEmit(a.ctx, "history_synced", added)
+	case "image":
+		if msg, ok := a.storeIncomingMessage(channelID, channelCode, pkt, "image"); ok {
+			runtime.EventsEmit(a.ctx, "receive_message", msg)
 		}
+
+	case "history_req":
+		a.sendHistoryPage(session, channelID, pkt)
+
+	case "history":
+		a.receiveHistoryPage(session, channelID, pkt)
 
 	default: // "text"
 		if pkt.Code != "" && pkt.Code != a.myCode {
@@ -578,17 +626,31 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 			a.mu.Unlock()
 			a.upsertMiembro(pkt.Code, pkt.Sender, "")
 		}
-		if pkt.MsgID != "" && a.messageUIDExists(pkt.MsgID) {
-			break // ya lo teníamos (reenvío duplicado)
+		if msg, ok := a.storeIncomingMessage(channelID, channelCode, pkt, "text"); ok {
+			runtime.EventsEmit(a.ctx, "receive_message", msg)
 		}
-		uid := a.saveMessageFull(pkt.Sender, pkt.Text, "text", "", pkt.MsgID, pkt.ReplyTo)
-		runtime.EventsEmit(a.ctx, "receive_message", Message{
-			Sender:  pkt.Sender,
-			Text:    pkt.Text,
-			ID:      uid,
-			ReplyTo: pkt.ReplyTo,
-		})
 	}
+}
+
+func (a *App) storeIncomingMessage(channelID int, channelCode string, pkt Packet, kind string) (Message, bool) {
+	if channelID == 0 || channelCode == "" || a.messageUIDExists(channelID, pkt.MsgID) {
+		return Message{}, false
+	}
+	msg := Message{ChannelCode: channelCode, Sender: pkt.Sender, Kind: kind, ReplyTo: pkt.ReplyTo}
+	body := pkt.Text
+	if kind == "image" {
+		body = pkt.Image
+		msg.Image = "data:image/webp;base64," + body
+	} else {
+		msg.Text = body
+	}
+	var err error
+	msg.ID, err = a.saveMessageFull(channelID, pkt.Sender, body, kind, "", pkt.MsgID, pkt.ReplyTo)
+	if err != nil {
+		fmt.Printf("Error guardando mensaje recibido: %v\n", err)
+		return Message{}, false
+	}
+	return msg, true
 }
 
 func (a *App) handleIncomingOffer(fromPeerID, offerB64 string) {
@@ -601,14 +663,26 @@ func (a *App) handleIncomingOffer(fromPeerID, offerB64 string) {
 		return
 	}
 
+	a.mu.Lock()
+	channelCode := a.myCode
+	a.mu.Unlock()
+	if channelCode == "" {
+		return
+	}
+	channelID := a.canalIDByCodigo(channelCode)
+	if channelID == 0 {
+		return
+	}
 	pc, err := newPeerConnection()
 	if err != nil {
 		return
 	}
 
 	session := &PeerSession{
-		id: fromPeerID,
-		pc: pc,
+		id:          fromPeerID,
+		channelCode: channelCode,
+		channelID:   channelID,
+		pc:          pc,
 	}
 
 	a.mu.Lock()
@@ -629,7 +703,7 @@ func (a *App) handleIncomingOffer(fromPeerID, offerB64 string) {
 		default:
 			session.dc = dc
 		}
-		a.setupDataChannel(fromPeerID, dc)
+		a.setupDataChannel(session, dc)
 	})
 
 	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
@@ -757,7 +831,9 @@ func (a *App) removePeer(id string) {
 	var remaining int
 	_, wasInVoice := a.voicePeers[id]
 	delete(a.voicePeers, id)
+	var channelCode string
 	if s, exists := a.peers[id]; exists {
+		channelCode = s.channelCode
 		if s.pc != nil {
 			_ = s.pc.Close()
 		}
@@ -778,24 +854,22 @@ func (a *App) removePeer(id string) {
 	}
 
 	// Avisar a los demás que este usuario se fue (red en estrella)
-	a.broadcastBye(id)
+	a.broadcastBye(id, channelCode)
 }
 
 // SetVoicePresence notifies connected peers when this user joins or leaves voice.
 func (a *App) SetVoicePresence(joined bool) {
+	_, channelCode := a.activeChannel()
 	a.mu.Lock()
 	username, code := a.username, a.myCode
-	sessions := make([]*PeerSession, 0, len(a.peers))
-	for _, s := range a.peers {
-		sessions = append(sessions, s)
-	}
 	a.mu.Unlock()
+	sessions := a.sessionsForChannel(channelCode)
 
 	typeName := "voice_leave"
 	if joined {
 		typeName = "voice_join"
 	}
-	data, err := json.Marshal(Packet{Type: typeName, Sender: username, Code: code})
+	data, err := json.Marshal(Packet{Type: typeName, Room: channelCode, Sender: username, Code: code})
 	if err != nil {
 		return
 	}
@@ -897,10 +971,23 @@ func (a *App) ConnectToPeer(input string) string {
 		delete(a.peers, target)
 		delete(a.voicePeers, target)
 	}
+	a.upsertCanal(target, "Chat P2P", "Texto & Voz en Vivo", "🐙")
+	channelID := a.canalIDByCodigo(target)
+	if channelID == 0 {
+		a.mu.Unlock()
+		return "Error: no se pudo crear el canal"
+	}
 	a.connectingPeers[target] = true
 	a.isHost = false
-	a.currentChannelID = a.upsertCanal(target, "Chat P2P", "Texto & Voz en Vivo", "🐙")
+	changedChannel := a.currentChannelID != channelID
+	a.currentChannelID = channelID
 	a.mu.Unlock()
+	if changedChannel {
+		info := a.channelInfoByID(channelID)
+		a.setTitle(info.Nombre)
+		runtime.EventsEmit(a.ctx, "channel_info", info)
+		runtime.EventsEmit(a.ctx, "channel_switched", target)
+	}
 
 	pc, err := newPeerConnection()
 	if err != nil {
@@ -911,8 +998,10 @@ func (a *App) ConnectToPeer(input string) string {
 	}
 
 	session := &PeerSession{
-		id: target,
-		pc: pc,
+		id:          target,
+		channelCode: target,
+		channelID:   channelID,
+		pc:          pc,
 	}
 
 	dc, err := pc.CreateDataChannel("chat", nil)
@@ -966,9 +1055,9 @@ func (a *App) ConnectToPeer(input string) string {
 	delete(a.connectingPeers, target)
 	a.mu.Unlock()
 
-	a.setupDataChannel(target, dc)
-	a.setupDataChannel(target, dca)
-	a.setupDataChannel(target, dcv)
+	a.setupDataChannel(session, dc)
+	a.setupDataChannel(session, dca)
+	a.setupDataChannel(session, dcv)
 
 	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
 		if state == webrtc.ICEConnectionStateDisconnected || state == webrtc.ICEConnectionStateFailed || state == webrtc.ICEConnectionStateClosed {

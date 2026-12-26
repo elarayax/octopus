@@ -169,7 +169,7 @@ para que la lista de usuarios de la UI esté poblada de inmediato.
 
 **Por qué `history_req`**: al entrar a un canal, quieres ver los mensajes
 anteriores. Cada lado exporta su historial y el otro lo fusiona con
-`mergeHistory` (que deduplica por contenido + timestamp).
+`mergeHistory` (que deduplica por UID y usa contenido y hora cuando falta).
 
 ## El presupuesto del historial
 
@@ -178,10 +178,11 @@ const historyBudget = 1500 * 1024  // 1.5 MB
 ```
 
 El SCTP de WebRTC tiene un tope de mensaje. `newPeerConnection()` lo sube a
-4 MB con `SetSCTPMaxMessageSize(4 * 1024 * 1024)`. El historial se limita a
-1.5 MB para dejar aire para las imágenes. `exportHistory` toma los 500 mensajes
-más recientes y **los invierte** para entregarlos en orden cronológico
-(la consulta es `DESC` por efficiency, pero el chat se lee de arriba abajo).
+4 MB con `SetSCTPMaxMessageSize(4 * 1024 * 1024)`. Los clientes actuales
+solicitan páginas de hasta 500 mensajes y unos 1.5 MB de JSON codificado.
+El cursor usa el ID local del emisor y avanza por el historial del canal de
+la conexión. Los mensajes individuales grandes se envían en fragmentos.
+Los clientes antiguos reciben una sola página con los mensajes recientes.
 
 ## Dónde vive cada cosa
 

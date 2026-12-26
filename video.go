@@ -20,12 +20,9 @@ const maxVideoBuffered = 16 * 1024
 // SendVideo envía un frame JPEG (base64) a todos los peers por el canal "video".
 // kind: "cam" (cámara) o "screen" (pantalla compartida); ambos usan el mismo canal.
 func (a *App) SendVideo(kind, frameB64 string) string {
+	channelCode, sessions := a.sessionsForActiveChannel()
 	a.mu.Lock()
 	currentUser := a.username
-	sessions := make([]*PeerSession, 0, len(a.peers))
-	for _, s := range a.peers {
-		sessions = append(sessions, s)
-	}
 	a.mu.Unlock()
 
 	if len(sessions) == 0 {
@@ -35,7 +32,7 @@ func (a *App) SendVideo(kind, frameB64 string) string {
 	if kind != "screen" {
 		kind = "" // cámara: sin campo, compatible con versiones anteriores
 	}
-	data, err := json.Marshal(Packet{Type: "video", Sender: currentUser, Video: frameB64, Kind: kind})
+	data, err := json.Marshal(Packet{Type: "video", Room: channelCode, Sender: currentUser, Video: frameB64, Kind: kind})
 	if err != nil {
 		return "Error"
 	}

@@ -51,6 +51,7 @@ export namespace main {
 	    }
 	}
 	export class Message {
+	    channelCode?: string;
 	    sender: string;
 	    text: string;
 	    kind: string;
@@ -66,6 +67,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.channelCode = source["channelCode"];
 	        this.sender = source["sender"];
 	        this.text = source["text"];
 	        this.kind = source["kind"];

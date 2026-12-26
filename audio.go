@@ -48,12 +48,10 @@ func (a *App) GetAudioPrefs() AudioPrefs {
 }
 
 func (a *App) SendAudio(audioB64 string) string {
+	channelCode, sessions := a.sessionsForActiveChannel()
 	a.mu.Lock()
 	currentUser := a.username
-	sessions := make([]*PeerSession, 0, len(a.peers))
-	for _, s := range a.peers {
-		sessions = append(sessions, s)
-	}
+	code := a.myCode
 	a.mu.Unlock()
 
 	if len(sessions) == 0 {
@@ -65,9 +63,10 @@ func (a *App) SendAudio(audioB64 string) string {
 	// peer directo (el host) y mezclaría dos voces en el mismo búfer.
 	pkt := Packet{
 		Type:   "audio",
+		Room:   channelCode,
 		Sender: currentUser,
 		Audio:  audioB64,
-		Code:   a.myCode,
+		Code:   code,
 	}
 
 	data, err := json.Marshal(pkt)

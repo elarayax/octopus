@@ -18,35 +18,42 @@ import (
 const VERCEL_URL = "https://server-chat-vercel.vercel.app/api"
 
 type Message struct {
-	Sender    string              `json:"sender"`
-	Text      string              `json:"text"`
-	Kind      string              `json:"kind"`            // "text" o "image"
-	Image     string              `json:"image,omitempty"` // data URL (solo kind=image)
-	Time      string              `json:"time,omitempty"`
-	ID        string              `json:"id,omitempty"`
-	ReplyTo   string              `json:"replyTo,omitempty"`
-	Reactions map[string][]string `json:"reactions,omitempty"`
+	ChannelCode string              `json:"channelCode,omitempty"`
+	Sender      string              `json:"sender"`
+	Text        string              `json:"text"`
+	Kind        string              `json:"kind"`            // "text" o "image"
+	Image       string              `json:"image,omitempty"` // data URL (solo kind=image)
+	Time        string              `json:"time,omitempty"`
+	ID          string              `json:"id,omitempty"`
+	ReplyTo     string              `json:"replyTo,omitempty"`
+	Reactions   map[string][]string `json:"reactions,omitempty"`
 }
 
 type Packet struct {
-	Type     string `json:"type"` // "text", "audio", "hello", "avatar", "bye", "image", "video", "history_req", "history", "roster", "channel"
-	Sender   string `json:"sender"`
-	Text     string `json:"text,omitempty"`
-	Audio    string `json:"audio,omitempty"`   // base64 encoded PCM chunk
-	Code     string `json:"code,omitempty"`    // código fijo del equipo emisor
-	Avatar   string `json:"avatar,omitempty"`  // base64 del WebP (estático o animado)
-	Image    string `json:"image,omitempty"`   // base64 del WebP de chat
-	History  string `json:"history,omitempty"` // JSON con mensajes para sincronizar
-	Online   bool   `json:"online,omitempty"`  // roster: si el miembro está activo
-	Channel  string `json:"channel,omitempty"` // JSON con ChannelInfo (solo el host)
-	Video    string `json:"video,omitempty"`   // frame JPEG en base64 (videollamada)
-	Kind     string `json:"kind,omitempty"`    // video: "cam" (por defecto) o "screen"
-	MsgID    string `json:"msgId,omitempty"`   // text/image/reaction: uid del mensaje
-	ReplyTo  string `json:"replyTo,omitempty"` // text/image: uid del mensaje respondido
-	Emoji    string `json:"emoji,omitempty"`   // reaction
-	Add      bool   `json:"add,omitempty"`
-	Muted    bool   `json:"muted,omitempty"`    // call: micrófono silenciado
-	Deafened bool   `json:"deafened,omitempty"` // call: audio silenciado (ensordecido)
+	Room          string `json:"room,omitempty"` // canal de conversación; Code identifica al emisor
+	Type          string `json:"type"`           // "text", "audio", "hello", "avatar", "bye", "image", "video", "history_req", "history", "roster", "channel"
+	Sender        string `json:"sender"`
+	Text          string `json:"text,omitempty"`
+	Audio         string `json:"audio,omitempty"`   // base64 encoded PCM chunk
+	Code          string `json:"code,omitempty"`    // código fijo del equipo emisor
+	Avatar        string `json:"avatar,omitempty"`  // base64 del WebP (estático o animado)
+	Image         string `json:"image,omitempty"`   // base64 del WebP de chat
+	History       string `json:"history,omitempty"` // JSON con mensajes para sincronizar
+	HistoryPaging bool   `json:"historyPaging,omitempty"`
+	HistoryAfter  int64  `json:"historyAfter,omitempty"`
+	HistoryNext   int64  `json:"historyNext,omitempty"`
+	HistoryPart   int    `json:"historyPart,omitempty"`
+	HistoryParts  int    `json:"historyParts,omitempty"`
+	Online        bool   `json:"online,omitempty"`  // roster: si el miembro está activo
+	Channel       string `json:"channel,omitempty"` // JSON con ChannelInfo (solo el host)
+	Video         string `json:"video,omitempty"`   // frame JPEG en base64 (videollamada)
+	Kind          string `json:"kind,omitempty"`    // video: "cam" (por defecto) o "screen"
+	MsgID         string `json:"msgId,omitempty"`   // text/image/reaction: uid del mensaje
+	ReplyTo       string `json:"replyTo,omitempty"` // text/image: uid del mensaje respondido
+	Emoji         string `json:"emoji,omitempty"`   // reaction
+	Add           bool   `json:"add,omitempty"`
+	Muted         bool   `json:"muted,omitempty"`    // call: micrófono silenciado
+	Deafened      bool   `json:"deafened,omitempty"` // call: audio silenciado (ensordecido)
 }
 
 // ChannelInfo es la identidad del canal que muestra el header
@@ -142,13 +149,15 @@ func (a *App) GetUsername() string {
 }
 
 func (a *App) SendMessage(text, replyTo string) string {
+	channelID, channelCode := a.activeChannel()
+	if channelID == 0 || channelCode == "" {
+		return "Error: no hay un canal activo"
+	}
 	a.mu.Lock()
 	currentUser := a.username
-	sessions := make([]*PeerSession, 0, len(a.peers))
-	for _, s := range a.peers {
-		sessions = append(sessions, s)
-	}
+	code := a.myCode
 	a.mu.Unlock()
+	sessions := a.sessionsForChannel(channelCode)
 
 	if len(sessions) == 0 {
 		return "Error: No hay ningún peer conectado actualmente"
@@ -159,7 +168,8 @@ func (a *App) SendMessage(text, replyTo string) string {
 		Type:    "text",
 		Sender:  currentUser,
 		Text:    text,
-		Code:    a.myCode,
+		Code:    code,
+		Room:    channelCode,
 		MsgID:   msgID,
 		ReplyTo: replyTo,
 	}
@@ -169,6 +179,9 @@ func (a *App) SendMessage(text, replyTo string) string {
 		return "Error codificando mensaje"
 	}
 
+	if _, err := a.saveMessageFull(channelID, currentUser, text, "text", "", msgID, replyTo); err != nil {
+		return "Error guardando el mensaje localmente: " + err.Error()
+	}
 	sent := 0
 	for _, s := range sessions {
 		if s.dc != nil && s.dc.ReadyState() == webrtc.DataChannelStateOpen {
@@ -179,11 +192,13 @@ func (a *App) SendMessage(text, replyTo string) string {
 	}
 
 	if sent > 0 {
-		a.saveMessageFull(currentUser, text, "text", "", msgID, replyTo)
-		runtime.EventsEmit(a.ctx, "receive_message", Message{Sender: currentUser, Text: text, ID: msgID, ReplyTo: replyTo})
+		runtime.EventsEmit(a.ctx, "receive_message", Message{ChannelCode: channelCode, Sender: currentUser, Text: text, ID: msgID, ReplyTo: replyTo})
 		return "Enviado"
 	}
 
+	if err := a.removeUnsentMessage(channelID, msgID); err != nil {
+		return "Error: no se pudo enviar ni retirar la copia local: " + err.Error()
+	}
 	return "Error: No se pudo enviar el mensaje a los peers conectados"
 }
 
@@ -297,7 +312,7 @@ func (a *App) DeleteChannel(codigo string) string {
 	if wasCurrent {
 		// El canal visible desapareció: pasar al más reciente que quede
 		a.currentChannelID, newCode = a.fallbackCanal()
-		info = a.GetChannelInfo()
+		info = a.channelInfoByID(a.currentChannelID)
 	}
 	a.mu.Unlock()
 
@@ -320,16 +335,29 @@ func (a *App) GetNodeInfo() NodeInfo {
 
 // GetCurrentChannelCode devuelve el código del canal seleccionado actualmente.
 func (a *App) GetCurrentChannelCode() string {
+	_, code := a.activeChannel()
+	return code
+}
+
+// activeChannel captura la selección una sola vez para cada operación.
+func (a *App) activeChannel() (int, string) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.db == nil || a.currentChannelID == 0 {
-		return ""
+	id := a.currentChannelID
+	a.mu.Unlock()
+	if a.db == nil || id == 0 {
+		return 0, ""
 	}
 	var code string
-	if err := a.db.QueryRow(`SELECT codigo FROM canal WHERE id = ?`, a.currentChannelID).Scan(&code); err != nil {
-		return ""
+	if err := a.db.QueryRow(`SELECT codigo FROM canal WHERE id = ?`, id).Scan(&code); err != nil {
+		return 0, ""
 	}
-	return code
+	return id, code
+}
+
+func (a *App) isActiveChannel(id int) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return id != 0 && a.currentChannelID == id
 }
 
 // GetPersonalChannelCode devuelve el ID fijo de este equipo sin iniciar el servidor.
@@ -395,13 +423,18 @@ func (a *App) GetUsers() []UserEntry {
 
 // GetChannelInfo devuelve la identidad del canal activo (desde SQLite)
 func (a *App) GetChannelInfo() ChannelInfo {
-	if a.db == nil || a.currentChannelID == 0 {
+	id, _ := a.activeChannel()
+	return a.channelInfoByID(id)
+}
+
+func (a *App) channelInfoByID(id int) ChannelInfo {
+	if a.db == nil || id == 0 {
 		return ChannelInfo{Nombre: "Chat P2P", Subtitulo: "Texto & Voz en Vivo", Icono: "🐙"}
 	}
 	var info ChannelInfo
 	if err := a.db.QueryRow(`
 		SELECT nombre, subtitulo, icono FROM canal WHERE id = ?
-	`, a.currentChannelID).Scan(&info.Nombre, &info.Subtitulo, &info.Icono); err != nil {
+	`, id).Scan(&info.Nombre, &info.Subtitulo, &info.Icono); err != nil {
 		return ChannelInfo{Nombre: "Chat P2P", Subtitulo: "Texto & Voz en Vivo", Icono: "🐙"}
 	}
 	return info
@@ -410,7 +443,8 @@ func (a *App) GetChannelInfo() ChannelInfo {
 // SetChannelInfo guarda la identidad del canal activo y, si somos host,
 // la comparte con los peers
 func (a *App) SetChannelInfo(nombre, subtitulo, icono string) ChannelInfo {
-	info := a.GetChannelInfo()
+	id, channelCode := a.activeChannel()
+	info := a.channelInfoByID(id)
 	if v := strings.TrimSpace(nombre); v != "" {
 		info.Nombre = v
 	}
@@ -418,15 +452,15 @@ func (a *App) SetChannelInfo(nombre, subtitulo, icono string) ChannelInfo {
 	if v := strings.TrimSpace(icono); v != "" {
 		info.Icono = v
 	}
-	a.updateCanalInfo(a.currentChannelID, info.Nombre, info.Subtitulo, info.Icono)
+	a.updateCanalInfo(id, info.Nombre, info.Subtitulo, info.Icono)
 
 	a.mu.Lock()
-	isHost := a.isHost
+	isHost := channelCode != "" && channelCode == a.myCode
 	a.mu.Unlock()
 	runtime.WindowSetTitle(a.ctx, info.Nombre)
 	runtime.EventsEmit(a.ctx, "channel_info", info)
 	if isHost {
-		a.broadcastChannelInfo(info)
+		a.broadcastChannelInfo(info, channelCode)
 	}
 	return info
 }

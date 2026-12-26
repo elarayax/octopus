@@ -155,7 +155,7 @@ func newPeerConnection() (*webrtc.PeerConnection, error) {
 
 **Por qué `SetSCTPMaxMessageSize(4MB)`**: por defecto SCTP limita cada
 mensaje a 64 KB. La app envía:
-- Historial completo (hasta 1.5 MB).
+- Páginas de historial de hasta unos 1.5 MB, con fragmentos para mensajes grandes.
 - Imágenes WebP de hasta 400 KB.
 - Avatares de hasta 300 KB.
 

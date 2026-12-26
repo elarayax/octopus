@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState, useCallback, useEffect, useRef } from 'react';
 import { useToast, useMods, useProfile, useP2P, useChat, useVoiceCall, useUsers, useChannel, useChannels } from '../hooks';
 import {
+  GetChannelAdministration, SaveChannelAdministration,
   GetLocalTextHistory, GetMemberRoles, GetTextChats, GetVoiceSpaces, ModerateMember,
   ChangeOwnChatMessage, SaveTextChats, SendLocalChatAttachment, SendLocalText, SetChannelIconFromDialog, SetFriendContact, SetVoiceAvailability, UpdateMemberRoles, UpdateVoiceSpaces,
 } from '../../wailsjs/go/main/App';
@@ -78,8 +79,10 @@ export default function ChatPage() {
   const [preferredPresence, setPreferredPresence] = useState('available');
   const [adminView, setAdminView] = useState(null);
   const [liveKitBetaRoom, setLiveKitBetaRoom] = useState(null);
+  const [liveKitVoiceState, setLiveKitVoiceState] = useState(null);
   const [liveKitOccupancy, setLiveKitOccupancy] = useState(0);
   const [previewsByCode, setPreviewsByCode] = useState({});
+  const [managedCodes, setManagedCodes] = useState({});
   const activeCode = channels.selectedCode;
   useEffect(() => {
     setLiveKitBetaRoom(null);
@@ -91,31 +94,46 @@ export default function ChatPage() {
   const setAdminSection = (section, item) => setAdminView(section ? { code: activeCode, section, item } : null);
   const [defaultPreview] = useState(initialAdminPreview);
   const adminPreview = previewsByCode[activeCode] ?? defaultPreview;
+  const adminState = useRef({});
+  const adminSaving = useRef(false);
+  useEffect(() => {
+    if (!ownsChannel) return;
+    let alive = true;
+    GetChannelAdministration(activeCode).then((raw) => {
+      if (!alive) return;
+      const value = raw ? { ...defaultPreview, ...JSON.parse(raw) } : defaultPreview;
+      setManagedCodes((current) => ({ ...current, [activeCode]: Boolean(raw) }));
+      adminState.current[activeCode] = value;
+      setPreviewsByCode((current) => ({ ...current, [activeCode]: value }));
+    }).catch((error) => { if (alive) notify(String(error), 'error'); });
+    return () => { alive = false; };
+  }, [activeCode, ownsChannel, defaultPreview, notify]);
   const [textCatalogs, setTextCatalogs] = useState({});
   const [selectedChats, setSelectedChats] = useState({});
   const [localHistory, setLocalHistory] = useState(null);
   const [textRevision, setTextRevision] = useState(0);
   const savingTextChats = useRef(false);
-  const textRooms = ownsChannel ? textCatalogs[activeCode] ?? defaultPreview.text : defaultPreview.text;
+  const textRooms = textCatalogs[activeCode]?.length ? textCatalogs[activeCode] : defaultPreview.text;
   const selectedChatId = Object.hasOwn(selectedChats, activeCode) ? selectedChats[activeCode] : 'text-general';
   const selectedChat = textRooms.find(({ id }) => id === selectedChatId);
-  const localChatId = selectedChat && selectedChat.id !== 'text-general' ? selectedChat.id : null;
-  const canWriteLocal = selectedChat?.permissions.includes('Enviar texto');
+  const managedText = Boolean(managedCodes[activeCode] || (!ownsChannel && textCatalogs[activeCode]?.length));
+  const localChatId = selectedChat && (selectedChat.id !== 'text-general' || managedText) ? selectedChat.id : null;
+  const canWriteLocal = selectedChat?.permissions?.includes('Enviar texto');
   const canAttachLocal = ['Enviar imágenes', 'Enviar GIF', 'Adjuntar archivos'].some(
-    (permission) => selectedChat?.permissions.includes(permission),
+    (permission) => selectedChat?.permissions?.includes(permission),
   );
   const selectTextChat = (id) => setSelectedChats((current) => ({ ...current, [activeCode]: id }));
 
   useEffect(() => {
-    if (!ownsChannel) return;
+    if (!activeCode) return;
     let alive = true;
-    GetTextChats(activeCode).then((settings) => {
+    const refresh = () => GetTextChats(activeCode).then((settings) => {
       const rooms = JSON.parse(settings);
-      if (alive) setTextCatalogs((current) => Object.hasOwn(current, activeCode) ? current : {
-        ...current, [activeCode]: rooms.length ? rooms : defaultPreview.text,
-      });
+      if (alive) setTextCatalogs((current) => ({ ...current, [activeCode]: rooms.length ? rooms : ownsChannel ? defaultPreview.text : [] }));
     }).catch((error) => { if (alive) notify(`No se pudieron cargar los chats: ${error}`, 'error'); });
-    return () => { alive = false; };
+    refresh();
+    const off = EventsOn('admin_text_updated', (code) => { if (code === activeCode) { refresh(); setTextRevision((n) => n + 1); } });
+    return () => { alive = false; off(); };
   }, [activeCode, ownsChannel, defaultPreview.text, notify]);
 
   useEffect(() => {
@@ -176,7 +194,8 @@ export default function ChatPage() {
     if (!ownsChannel) return;
     const rooms = adminPreview.voice.filter((room) => room.quickCreated || room.id === 'voice-general').map((room) => ({
       id: room.id === 'voice-general' ? '' : room.id, name: room.name, icon: room.icon || '♪', limit: room.limit, access: room.access,
-      users: room.users.split(',').map((code) => code.trim()).filter(Boolean),
+      users: (room.users || '').split(',').map((code) => code.trim()).filter(Boolean),
+      roles: room.roles, permissions: room.permissions, overrides: room.overrides,
     }));
     UpdateVoiceSpaces(activeCode, rooms).catch((err) => notify(`No se pudieron publicar las salas: ${err}`, 'error'));
   }, [activeCode, ownsChannel, adminPreview.voice, notify]);
@@ -227,10 +246,21 @@ export default function ChatPage() {
       setLiveKitBetaRoom(betaRoomName);
     },
   };
-  const setAdminPreview = (update) => setPreviewsByCode((current) => ({
-    ...current,
-    [activeCode]: update(current[activeCode] ?? defaultPreview),
-  }));
+  const setAdminPreview = async (update, action = 'Actualizó la administración') => {
+    if (adminSaving.current || !adminState.current[activeCode]) return false;
+    const next = update(adminState.current[activeCode]);
+    adminSaving.current = true;
+    try {
+      await SaveChannelAdministration(activeCode, JSON.stringify(next), action);
+      adminState.current[activeCode] = next;
+      setManagedCodes((current) => ({ ...current, [activeCode]: true }));
+      setPreviewsByCode((current) => ({ ...current, [activeCode]: next }));
+      return true;
+    } catch (error) {
+      notify(String(error), 'error');
+      return false;
+    } finally { adminSaving.current = false; }
+  };
   const canModerate = ownsChannel && p2p.nodeInfo.code === activeCode;
   const [remoteRoles, setRemoteRoles] = useState(null);
   useEffect(() => {
@@ -254,7 +284,7 @@ export default function ChatPage() {
   }, [activeCode, canModerate, ownsChannel, adminPreview.assignments, adminPreview.roles, notify]);
   const assignRole = ownsChannel ? (user, role) => {
     if (!user.self && user.code && role !== 'owner' && adminPreview.roles.some(({ id }) => id === role)) {
-      setAdminPreview((current) => ({ ...current, assignments: { ...current.assignments, [user.code]: role } }));
+      void setAdminPreview((current) => ({ ...current, assignments: { ...current.assignments, [user.code]: role } }), 'Asignó rol');
     }
   } : undefined;
   const moderateMember = canModerate ? async (user, action, destination = '') => {
@@ -268,6 +298,7 @@ export default function ChatPage() {
   const applyModeration = call.applyModeration;
   useEffect(() => EventsOn('voice_moderated', (action, room, muted, deafened) => {
     if (action === 'disconnect') {
+      setLiveKitBetaRoom(null);
       leaveVoice();
       notify('El propietario te desconectó del canal de voz.');
       return;
@@ -283,15 +314,15 @@ export default function ChatPage() {
       ? 'away'
       : preferredPresence;
 
-  const voiceMuted = call.active && call.muted;
-  const voiceDeafened = call.active && call.deafened;
+  const voiceMuted = liveKitVoiceState ? liveKitVoiceState.muted : call.active && call.muted;
+  const voiceDeafened = liveKitVoiceState ? liveKitVoiceState.deafened : call.active && call.deafened;
   const channelMembers = users.users.map((user) => ({
     ...user,
     ...(user.self ? {
-      code: channels.personalCode, voiceStatus: call.active ? presence : '', voiceSpace: call.roomId,
+      code: channels.personalCode, voiceStatus: call.active || liveKitVoiceState ? presence : '', voiceSpace: liveKitVoiceState?.roomId ?? call.roomId,
       voiceMuted, voiceDeafened, adminMuted: call.moderation.muted, adminDeafened: call.moderation.deafened,
     } : {}),
-    speaking: user.self ? call.speaking : call.remoteSpeakers.has(user.code),
+    speaking: user.self ? liveKitVoiceState?.speaking ?? call.speaking : call.remoteSpeakers.has(user.code),
     role: ((!ownsChannel && remoteRoles?.code === activeCode && remoteRoles.roles?.[user.self ? channels.personalCode : user.code]) || adminPreview.roles.find(({ id }) => id === (
       (user.self && ownsChannel) || (!ownsChannel && !user.self && user.code === activeCode)
         ? 'owner' : ownsChannel ? (adminPreview.assignments[user.code] ?? 'member') : 'member'
@@ -306,7 +337,7 @@ export default function ChatPage() {
   }
   useEffect(() => {
     SetVoiceAvailability(presence, voiceMuted, voiceDeafened).catch(() => notify('No se pudo compartir tu estado de voz', 'error'));
-  }, [presence, voiceMuted, voiceDeafened, call.roomId, notify]);
+  }, [presence, voiceMuted, voiceDeafened, call.roomId, liveKitVoiceState?.roomId, notify]);
 
   const copyId = useCallback(
     async (code) => {
@@ -394,10 +425,11 @@ export default function ChatPage() {
           voice: liveKitOpen ? (
             <Suspense fallback={<p role="status">Cargando sala de voz…</p>}>
               <LiveKitBeta key={liveKitBetaRoom} tokenEndpoint={liveKitTokenEndpoint} roomName={liveKitBetaRoom}
-                channelCode={betaChannelCode} personal={betaChannelCode === channels.personalCode}
+                channelCode={betaChannelCode} presenceChannel={activeCode} personal={betaChannelCode === channels.personalCode}
                 voiceRoom={selectedRoom} profile={profile} presence={presence}
                 audioPrefs={displayedCall}
                 simulatedParticipants={voiceParticipants.filter(({ simulated }) => simulated)}
+                presenceMembers={users.users} moderation={call.moderation} onVoiceState={setLiveKitVoiceState}
                 onClose={() => setLiveKitBetaRoom(null)} onOccupancy={setLiveKitOccupancy} onFriendRequest={requestVoiceFriend} />
             </Suspense>
           ) : (

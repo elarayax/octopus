@@ -16,12 +16,16 @@ type textChatSettings struct {
 }
 
 func (a *App) ownsTextChats(channel string) bool {
-	return channel == "LOCAL" || (channel != "" && channel == a.GetPersonalChannelCode())
+	return channel == "LOCAL" || (channel != "" && channel == a.directCode)
 }
 
 func (a *App) GetTextChats(channel string) (string, error) {
 	if a.db == nil || !a.ownsTextChats(channel) {
-		return "[]", nil
+		return a.remoteTextCatalog(channel), nil
+	}
+	if config, err := a.loadChannelAdministration(channel); err == nil {
+		raw, err := json.Marshal(config.Text)
+		return string(raw), err
 	}
 	var settings string
 	err := a.db.QueryRow(`SELECT COALESCE((SELECT settings FROM text_chat_catalog WHERE channel_code = ?), '[]')`, channel).Scan(&settings)
@@ -52,6 +56,14 @@ func (a *App) SaveTextChats(channel, settings string) error {
 }
 
 func (a *App) localTextChat(channel, chatID string) (textChatSettings, error) {
+	if config, err := a.loadChannelAdministration(channel); err == nil {
+		for _, room := range config.Text {
+			if room.ID == chatID {
+				return textChatSettings{ID: room.ID, Name: room.Name, Permissions: room.Permissions}, nil
+			}
+		}
+		return textChatSettings{}, errors.New("el chat no está disponible")
+	}
 	settings, err := a.GetTextChats(channel)
 	if err != nil {
 		return textChatSettings{}, err
@@ -69,29 +81,30 @@ func (a *App) localTextChat(channel, chatID string) (textChatSettings, error) {
 }
 
 func (a *App) GetLocalTextHistory(channel, chatID string) ([]Message, error) {
+	if !a.ownsTextChats(channel) {
+		raw, err := a.requestAdminText(channel, "admin_text_history", adminTextRequest{Chat: chatID})
+		if err != nil {
+			return nil, err
+		}
+		var messages []Message
+		err = json.Unmarshal([]byte(raw), &messages)
+		return messages, err
+	}
 	if _, err := a.localTextChat(channel, chatID); err != nil {
 		return nil, err
 	}
-	rows, err := a.db.Query(`SELECT id, sender, body, kind, strftime('%Y-%m-%d %H:%M:%S', created_at), edited
-		FROM text_chat_message WHERE channel_code = ? AND chat_id = ? ORDER BY id`, channel, chatID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var messages []Message
-	for rows.Next() {
-		message := Message{Own: true}
-		var body string
-		if err := rows.Scan(&message.ID, &message.Sender, &body, &message.Kind, &message.Time, &message.Edited); err != nil {
-			return nil, err
-		}
-		setMessageContent(&message, body)
-		messages = append(messages, message)
-	}
-	return messages, rows.Err()
+	return a.localAdminTextHistory(channel, chatID, a.directCode)
 }
 
 func (a *App) SendLocalChatAttachment(channel, chatID, name, encoded string, image bool) error {
+	if !a.ownsTextChats(channel) {
+		kind, body, err := prepareChatAttachment(name, encoded, image)
+		if err != nil {
+			return err
+		}
+		_, err = a.requestAdminText(channel, "admin_text_send", adminTextRequest{Chat: chatID, Kind: kind, Body: body})
+		return err
+	}
 	chat, err := a.localTextChat(channel, chatID)
 	if err != nil {
 		return err
@@ -110,20 +123,28 @@ func (a *App) SendLocalChatAttachment(channel, chatID, name, encoded string, ima
 	if err != nil {
 		return err
 	}
-	_, err = a.db.Exec(`INSERT INTO text_chat_message(channel_code, chat_id, sender, body, kind)
-		VALUES (?, ?, ?, ?, ?)`, channel, chatID, a.GetUsername(), body, kind)
+	err = a.insertAdminText(channel, chatID, a.directCode, a.GetUsername(), kind, body)
+	if err == nil {
+		a.notifyAdminTextChanged(channel)
+	}
 	return err
 }
 
 func (a *App) SendLocalText(channel, chatID, body string) error {
+	if !a.ownsTextChats(channel) {
+		_, err := a.requestAdminText(channel, "admin_text_send", adminTextRequest{Chat: chatID, Kind: "text", Body: body})
+		return err
+	}
 	chat, err := a.localTextChat(channel, chatID)
 	if err != nil {
 		return err
 	}
 	for _, permission := range chat.Permissions {
 		if permission == "Enviar texto" && strings.TrimSpace(body) != "" {
-			_, err = a.db.Exec(`INSERT INTO text_chat_message(channel_code, chat_id, sender, body)
-				VALUES (?, ?, ?, ?)`, channel, chatID, a.GetUsername(), body)
+			err = a.insertAdminText(channel, chatID, a.directCode, a.GetUsername(), "text", body)
+			if err == nil {
+				a.notifyAdminTextChanged(channel)
+			}
 			return err
 		}
 	}

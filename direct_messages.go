@@ -18,7 +18,12 @@ const directLabel = "octopus-direct-v1"
 
 type DirectMessage struct {
 	Message
-	Pending bool `json:"pending"`
+	Peer      string `json:"peer"`
+	Pending   bool   `json:"pending"`
+	Delivered bool   `json:"delivered"`
+	Read      bool   `json:"read"`
+	Failed    bool   `json:"failed"`
+	Seen      bool   `json:"seen"`
 }
 
 type directPacket struct {
@@ -122,27 +127,40 @@ func (a *App) GetDirectUnread() (map[string]int, error) {
 	return counts, rows.Err()
 }
 
-// OpenDirectHistory marca únicamente los mensajes devueltos en esta lectura.
+// OpenDirectHistory devuelve el historial sin modificar su estado de lectura.
 func (a *App) OpenDirectHistory(peer string) ([]DirectMessage, error) {
+	return a.openDirectHistory(peer, -1)
+}
+
+// OpenDirectHistoryPage devuelve los últimos mensajes en orden cronológico.
+func (a *App) OpenDirectHistoryPage(peer string, limit int) ([]DirectMessage, error) {
+	if limit < 1 || limit > 100000 {
+		return nil, errors.New("límite de historial inválido")
+	}
+	return a.openDirectHistory(peer, limit)
+}
+
+func (a *App) openDirectHistory(peer string, limit int) ([]DirectMessage, error) {
 	if !a.knownDirectPeer(peer) {
 		return nil, errors.New("el contacto no está disponible")
 	}
-	rows, err := a.db.Query(`SELECT id, own, delivered, sender, kind, body, created_at
-		FROM direct_message WHERE peer = ? AND kind NOT LIKE 'friend_%' ORDER BY id`, peer)
+	rows, err := a.db.Query(`SELECT id, peer, own, delivered, read_by_peer, send_failed, seen, sender, kind, body, created_at
+		FROM direct_message WHERE peer = ? AND kind IN ('text','image','file') ORDER BY id DESC LIMIT ?`, peer, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var history []DirectMessage
-	var last int64
 	for rows.Next() {
 		var message DirectMessage
 		var delivered bool
 		var body string
-		if err := rows.Scan(&message.ID, &message.Own, &delivered, &message.Sender, &message.Kind, &body, &message.Time); err != nil {
+		if err := rows.Scan(&message.ID, &message.Peer, &message.Own, &delivered, &message.Read, &message.Failed, &message.Seen, &message.Sender, &message.Kind, &body, &message.Time); err != nil {
 			return nil, err
 		}
-		last = message.ID
+		message.Delivered = message.Own && delivered
+		message.Read = message.Own && message.Read
+		message.Failed = message.Own && !delivered && message.Failed
 		message.Pending = message.Own && !delivered
 		setMessageContent(&message.Message, body)
 		history = append(history, message)
@@ -150,11 +168,65 @@ func (a *App) OpenDirectHistory(peer string) ([]DirectMessage, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
-	if _, err := a.db.Exec("UPDATE direct_message SET seen = 1 WHERE peer = ? AND own = 0 AND seen = 0 AND id <= ?", peer, last); err != nil {
-		return nil, err
+	for i, j := 0, len(history)-1; i < j; i, j = i+1, j-1 {
+		history[i], history[j] = history[j], history[i]
 	}
 	return history, nil
+}
+
+// MarkDirectRead is called only for incoming messages actually visible in the conversation.
+func (a *App) MarkDirectRead(peer string, ids []int64) error {
+	if !a.knownDirectPeer(peer) || len(ids) == 0 || len(ids) > 500 {
+		return errors.New("selección de mensajes inválida")
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	changed := false
+	for _, id := range ids {
+		var token string
+		err := tx.QueryRow(`SELECT token FROM direct_message WHERE id = ? AND peer = ? AND own = 0 AND seen = 0 AND kind IN ('text','image','file')`, id, peer).Scan(&token)
+		if err != nil {
+			continue
+		}
+		if _, err = tx.Exec(`UPDATE direct_message SET seen = 1 WHERE id = ?`, id); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`INSERT INTO direct_message(peer, token, own, sender, kind, body) VALUES (?, ?, 1, '', 'receipt_read', ?)`, peer, directToken(), token); err != nil {
+			return err
+		}
+		changed = true
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if changed {
+		a.directChanged()
+		if a.ctx != nil {
+			go a.connectDirect(peer)
+		}
+	}
+	return nil
+}
+
+func (a *App) RetryDirectMessage(peer string, id int64) error {
+	if !a.knownDirectPeer(peer) {
+		return errors.New("el contacto no está disponible")
+	}
+	result, err := a.db.Exec(`UPDATE direct_message SET send_failed = 0 WHERE peer = ? AND id = ? AND own = 1 AND delivered = 0 AND kind IN ('text','image','file')`, peer, id)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		return errors.New("el mensaje ya no está pendiente")
+	}
+	a.directChanged()
+	if a.ctx != nil {
+		go a.connectDirect(peer)
+	}
+	return nil
 }
 
 func (a *App) pollDirectOutbox(ctx context.Context) {
@@ -200,6 +272,13 @@ func (a *App) connectDirect(peer string) {
 	a.directSessions[peer] = session
 	a.mu.Unlock()
 	defer func() {
+		// Unacknowledged messages remain in the outbox for the next attempt.
+		result, err := a.db.Exec(`UPDATE direct_message SET send_failed = 1 WHERE peer = ? AND own = 1 AND delivered = 0 AND send_failed = 0 AND kind IN ('text','image','file')`, peer)
+		if err == nil {
+			if count, _ := result.RowsAffected(); count > 0 {
+				a.directChanged()
+			}
+		}
 		a.mu.Lock()
 		delete(a.directSessions, peer)
 		a.mu.Unlock()
@@ -234,6 +313,10 @@ func (a *App) connectDirect(peer string) {
 }
 
 func (a *App) deliverDirect(peer string, dc *webrtc.DataChannel, acks <-chan string) {
+	var done <-chan struct{}
+	if a.ctx != nil {
+		done = a.ctx.Done()
+	}
 	for dc.ReadyState() == webrtc.DataChannelStateOpen {
 		var packet directPacket
 		err := a.db.QueryRow(`SELECT token, sender, kind, body FROM direct_message
@@ -254,10 +337,10 @@ func (a *App) deliverDirect(peer string, dc *webrtc.DataChannel, acks <-chan str
 			}
 		case <-time.After(20 * time.Second):
 			return
-		case <-a.ctx.Done():
+		case <-done:
 			return
 		}
-		if _, err := a.db.Exec("UPDATE direct_message SET delivered = 1 WHERE peer = ? AND own = 1 AND token = ?", peer, packet.Token); err != nil {
+		if _, err := a.db.Exec("UPDATE direct_message SET delivered = 1, send_failed = 0 WHERE peer = ? AND own = 1 AND token = ?", peer, packet.Token); err != nil {
 			return
 		}
 		a.directChanged()
@@ -361,6 +444,20 @@ func (a *App) answerDirect(peer string, signal directSignal) {
 }
 
 func (a *App) storeDirectMessage(peer string, packet directPacket) error {
+	if packet.Kind == "receipt_read" {
+		if !a.knownDirectPeer(peer) || !validDirectToken(packet.Body) {
+			return errors.New("confirmación inválida")
+		}
+		result, err := a.db.Exec(`UPDATE direct_message SET delivered = 1, read_by_peer = 1, send_failed = 0 WHERE peer = ? AND own = 1 AND token = ? AND kind IN ('text','image','file')`, peer, packet.Body)
+		if err != nil {
+			return err
+		}
+		if count, _ := result.RowsAffected(); count == 0 {
+			return errors.New("mensaje desconocido")
+		}
+		a.directChanged()
+		return nil
+	}
 	friendAction := strings.HasPrefix(packet.Kind, "friend_")
 	if !friendAction && !a.knownDirectPeer(peer) {
 		return errors.New("el contacto no está disponible")
@@ -387,6 +484,11 @@ func (a *App) storeDirectMessage(peer string, packet directPacket) error {
 			return err
 		}
 		a.directChanged()
+	} else {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM direct_message WHERE peer = ? AND own = 0 AND token = ?)`, peer, packet.Token).Scan(&exists); err != nil || !exists {
+			return errors.New("el contacto está bloqueado")
+		}
 	}
 	return nil
 }
@@ -396,6 +498,8 @@ func validDirectPacket(packet directPacket) bool {
 		return false
 	}
 	switch packet.Kind {
+	case "receipt_read":
+		return validDirectToken(packet.Body)
 	case "friend_request", "friend_accept", "friend_reject":
 		return packet.Body == "" && len(strings.TrimSpace(packet.Sender)) <= 255
 	case "text":

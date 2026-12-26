@@ -42,64 +42,90 @@ function FriendIdentity({ user, compact = false }) {
   );
 }
 
-function FriendList({ users }) {
-  return (
-    <ul className="friends-list">
-      {users.map((user) => (
-        <li key={user.self ? 'self' : user.code}><FriendIdentity user={user} compact /></li>
-      ))}
-    </ul>
-  );
+export const friendSections = [
+  { id: 'all', label: 'Todos los amigos', title: 'Amigos', subtitle: 'Tu lista de amigos' },
+  { id: 'online', label: 'Conectados', title: 'Amigos conectados', subtitle: 'Personas en línea' },
+  { id: 'away', label: 'Ausentes', title: 'Amigos ausentes', subtitle: 'Personas con estado ausente' },
+  { id: 'offline', label: 'Desconectados', title: 'Amigos desconectados', subtitle: 'Personas fuera de línea' },
+  { id: 'pending', label: 'Solicitudes pendientes', title: 'Solicitudes pendientes', subtitle: 'Solicitudes de amistad enviadas y recibidas' },
+  { id: 'add', label: 'Agregar amigos', title: 'Agregar amigos', subtitle: 'Busca por nombre o código de usuario' },
+];
+
+export function getFriendGroups(users) {
+  const contacts = users.filter((user) => !['incoming', 'outgoing'].includes(user.status));
+  return {
+    all: contacts,
+    online: contacts.filter((user) => getPresence(user) === 'online'),
+    away: contacts.filter((user) => getPresence(user) === 'away'),
+    offline: contacts.filter((user) => getPresence(user) === 'offline'),
+    pending: users.filter((user) => ['incoming', 'outgoing'].includes(user.status)),
+  };
 }
 
-export function FriendsSidebar({ users, search, onSearch, pending = [] }) {
-  const contacts = users.filter(({ status }) => status !== 'incoming' && status !== 'outgoing');
-  const connected = contacts.filter((user) => getPresence(user) === 'online');
-  const groups = [
-    { label: 'Ausentes', presence: 'away', users: contacts.filter((user) => getPresence(user) === 'away') },
-    { label: 'Desconectados', presence: 'offline', users: contacts.filter((user) => getPresence(user) === 'offline') },
-    { label: 'Solicitudes pendientes', presence: 'pending', users: pending },
-  ];
-
+export function FriendsSidebar({ section, onSelect, users = [] }) {
+  const groups = getFriendGroups(users);
   return (
     <section className="friends-sidebar" aria-labelledby="friends-heading">
       <div className="friends-sidebar__heading">
         <h2 className="workspace-title" id="friends-heading">Amigos</h2>
-        <span>{users.length}</span>
       </div>
-      <div className="friends-search">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-          <circle cx="10.5" cy="10.5" r="5.5" /><path d="m15 15 4 4" />
-        </svg>
-        <Input type="search" aria-label="Buscar par P2P" placeholder="Buscar par P2P…" value={search} onChange={(event) => onSearch(event.target.value)} />
-      </div>
-      <div className="friends-sidebar__connected">
-        <h3 className="workspace-label">Conectados <span>{connected.length}</span></h3>
-        <FriendList users={connected} />
-      </div>
-      {groups.map((group) => (
-        <details className="friends-group" key={group.presence}>
-          <summary data-presence={group.presence}>
-            <span>{group.label}</span><small>{group.users.length}</small>
-          </summary>
-          {group.users.length ? <FriendList users={group.users} /> : <p className="workspace-hint">Sin resultados.</p>}
-        </details>
-      ))}
+      <nav className="friends-navigation" aria-label="Secciones de amigos">
+        {friendSections.map(({ id, label }) => (
+          <button type="button" key={id} className="friends-section-link"
+            aria-current={section === id ? 'page' : undefined} onClick={() => onSelect(id)}>
+            <span className="friends-section-link__icon" aria-hidden="true">
+              {['online', 'away', 'offline'].includes(id) ? <span className={`friends-status-dot friends-status-dot--${id}`} />
+                : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  {id === 'pending' ? <path d="M4 5h16v11H9l-5 4V5Z" />
+                    : id === 'add' ? <><path d="M15 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM3 20v-2c0-3 3-5 8-5" /><path d="M18 12v8m-4-4h8" /></>
+                      : <><path d="M15 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM3 20v-2c0-3 3-5 8-5" /><path d="M17 5a4 4 0 0 1 0 8m1 2c3 0 4 2 4 5" /></>}
+                </svg>}
+            </span>
+            <span className="friends-section-link__label">{label}</span>
+            {groups[id] && <span className="friends-section-link__count">{groups[id].length}</span>}
+          </button>
+        ))}
+      </nav>
     </section>
   );
 }
 
-export function FriendsWorkspace({ users, onDirect, onContactAction, ownCode }) {
-  const [name, setName] = useState('');
-  const [code, setCode] = useState('');
+export function FriendsHeader({ section }) {
+  const current = friendSections.find(({ id }) => id === section) ?? friendSections[0];
+  return (
+    <div className="friends-header">
+      <h1>{current.title}</h1>
+      <p>{current.subtitle}</p>
+    </div>
+  );
+}
+
+const searchLabels = {
+  all: 'Buscar amigos', online: 'Buscar amigos conectados',
+  away: 'Buscar amigos ausentes', offline: 'Buscar amigos desconectados',
+};
+
+function searchWords(value) {
+  return (value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+function matchesSearch(user, query) {
+  const words = searchWords(query);
+  const fields = searchWords(`${user.name || ''} ${user.code || ''}`);
+  return words.every((word) => fields.some((field) => field.includes(word)));
+}
+
+export function FriendsWorkspace({ section, users, onDirect, onContactAction, ownCode, onFind, lookup, listQuery = '', onListQuery }) {
+  const [name, setName] = useState(lookup || '');
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
-  const term = name.trim().toLowerCase();
-  const matches = term ? users.filter((user) => !user.self &&
-    friendIdentity(user).toLowerCase().includes(term)) : users;
-  const fullIdentity = name.trim().match(/^(.+?)\s*#\s*([a-z0-9]{6})$/i);
-  const target = (code.trim() || fullIdentity?.[2] || '').toUpperCase();
-  const canRequest = !busy && /^[A-Z0-9]{6}$/.test(target) && target !== ownCode;
+  const [query, setQuery] = useState(lookup || '');
+  const term = query.toLowerCase();
+  const groups = getFriendGroups(users);
+  const contacts = groups.all;
+  const matches = (groups[section] ?? []).filter((user) => !searchLabels[section] || matchesSearch(user, listQuery));
+  const results = term ? contacts.filter((user) => !user.self && matchesSearch(user, query)) : [];
   const act = async (peer, alias, action) => {
     setBusy(true);
     setFeedback('');
@@ -114,16 +140,44 @@ export function FriendsWorkspace({ users, onDirect, onContactAction, ownCode }) 
   };
   return (
     <main className="friends-workspace" aria-label="Red de amigos">
-      <form className="friends-request" onSubmit={(event) => {
+      {searchLabels[section] && <form className="friends-request friends-list-search" role="search" onSubmit={(event) => {
         event.preventDefault();
-        if (canRequest) void act(target, users.find((user) => user.code === target)?.name || fullIdentity?.[1] || name, 'request');
+        onListQuery(listQuery.trim());
       }}>
-        <label className="workspace-label">Nombre<Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Nombre#CÓDIGO" /></label>
-        <label className="workspace-label">Código de usuario<Input value={code} onChange={(event) => setCode(event.target.value)} placeholder="Ej. VLR24P" maxLength={6} /></label>
-        <Button type="submit" variant="success" size="sm" disabled={!canRequest}>Enviar solicitud</Button>
-      </form>
+        <label className="workspace-label">{searchLabels[section]}
+          <Input type="search" value={listQuery} onChange={(event) => onListQuery(event.target.value)} placeholder="Buscar" />
+        </label>
+        <Button type="submit" variant="success" size="sm" disabled={!listQuery.trim()}>Buscar</Button>
+      </form>}
+      {section === 'add' && <form className="friends-request" onSubmit={(event) => {
+        event.preventDefault();
+        setQuery(name.trim());
+      }}>
+        <label className="workspace-label">Introduce un nombre o código<Input value={name} onChange={(event) => {
+          setName(event.target.value);
+          setQuery(event.target.value.trim());
+        }} placeholder="Nombre o código" /></label>
+        <Button type="submit" variant="success" size="sm" disabled={!name.trim()}>Buscar</Button>
+      </form>}
+      {section === 'add' && term && (
+        <div className="friends-cards">
+          {results.map((user) => (
+            <article className="friends-card" key={user.code}>
+              <FriendIdentity user={user} />
+              <Button size="sm" disabled={busy || Boolean(user.status && !['rejected', 'removed'].includes(user.status))}
+                onClick={() => void act(user.code, user.name, 'request')}>Enviar solicitud</Button>
+            </article>
+          ))}
+          {!results.length && /^[a-z0-9]{6}$/i.test(term) && term.toUpperCase() !== ownCode &&
+            <article className="friends-card">
+              <strong>{term.toUpperCase()}</strong>
+              <Button size="sm" disabled={busy} onClick={() => void act(term.toUpperCase(), term.toUpperCase(), 'request')}>Enviar solicitud</Button>
+            </article>}
+          {!results.length && !/^[a-z0-9]{6}$/i.test(term) && <p className="workspace-hint">Sin coincidencias entre los contactos conocidos.</p>}
+        </div>
+      )}
       {feedback && <p role="status" className="workspace-hint">{feedback}</p>}
-      <div className="friends-cards">
+      {section !== 'add' && <div className="friends-cards">
         {matches.map((user) => (
           <article className="friends-card" key={user.self ? 'self' : user.code} onClick={(event) => {
             if (event.target.closest('button, .friends-context-menu')) return;
@@ -141,8 +195,7 @@ export function FriendsWorkspace({ users, onDirect, onContactAction, ownCode }) 
                     }}>Enviar mensaje directo</Button>
                     <Button size="sm" onClick={() => {
                       close();
-                      setCode(user.code);
-                      setName(user.name);
+                      onFind(user.code);
                     }}>Usar código</Button>
                     <Button size="sm" disabled={user.status === 'blocked' || busy} onClick={() => {
                       close();
@@ -156,12 +209,15 @@ export function FriendsWorkspace({ users, onDirect, onContactAction, ownCode }) 
                 )}
               </AnchoredPopover>}
             </div>
-            {term && !user.self && user.code && <Button size="sm" onClick={() => setCode(user.code)}>Usar código {user.code}</Button>}
+            {user.status === 'incoming' && <>
+              <Button size="sm" disabled={busy} onClick={() => void act(user.code, user.name, 'accept')}>Aceptar</Button>
+              <Button size="sm" disabled={busy} onClick={() => void act(user.code, user.name, 'reject')}>Rechazar</Button>
+            </>}
             {!user.self && user.code && <Button size="sm" className="friends-card__action" disabled={['blocked', 'incoming', 'outgoing'].includes(user.status)} onClick={() => onDirect(user.code)}>Enviar mensaje directo</Button>}
           </article>
         ))}
-      </div>
-      {matches.length === 0 && <p className="workspace-hint">Sin coincidencias entre tus contactos conocidos.</p>}
+      </div>}
+      {section !== 'add' && matches.length === 0 && <p className="workspace-hint">{listQuery && searchLabels[section] ? 'Sin coincidencias.' : 'Sin contactos para mostrar.'}</p>}
     </main>
   );
 }

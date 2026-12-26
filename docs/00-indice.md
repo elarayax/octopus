@@ -22,7 +22,8 @@ describen los archivos principales, sus responsabilidades y cómo se conectan.
 | 12 | [Canales y notificaciones](12-canales-y-notificaciones.md) | Selección, conexión confirmada, reintentos e indicaciones de audio/voz | fácil |
 | 13 | [Chat e historial compartido](13-chat-e-historial.md) | Búsqueda, adjuntos, visor y acciones sobre mensajes | fácil |
 | 14 | [Administración y salas de voz](14-administracion-y-voz.md) | Navegación, espacios, permisos, moderación y controles de llamada | media |
-| 15 | [Historial de cambios](15-historial-de-cambios.md) | Cambios publicados en la rama de trabajo durante noviembre y diciembre de 2026 | — |
+| 15 | [Historial de cambios](15-historial-de-cambios.md) | Evolución de la rama de trabajo y cambios locales documentados | — |
+| 16 | [LiveKit beta](16-livekit-beta.md) | Voz, vídeo, pantalla y preparación del servicio compartido | media |
 
 ## Mapa rápido de archivos
 

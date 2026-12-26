@@ -3,7 +3,7 @@ import octopusLogo from '../../assets/images/octopus-logo.png';
 import { Button } from '../atoms';
 import { AnchoredPopover } from '../atoms/AnchoredPopover';
 import { friendsIcon, messagesIcon, voiceVisibilityIcons } from '../atoms/navigationIcons';
-import { friendIdentity, FriendsSidebar, FriendsWorkspace, PeerAvatar } from '../organisms/FriendsView';
+import { friendIdentity, FriendsHeader, FriendsSidebar, FriendsWorkspace, PeerAvatar } from '../organisms/FriendsView';
 import { ListFriendContacts, SetFriendContact } from '../../../wailsjs/go/main/App';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { TextRoomIcon } from '../organisms/ChannelChatWorkspace';
@@ -52,9 +52,12 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
   const { sidebarPosition = 'left', panels: enabled = {} } = layout;
   const [section, setSection] = useState('channels');
   const [contextPinned, setContextPinned] = useState(false);
-  const [friendSearch, setFriendSearch] = useState('');
-  const [directSearch, setDirectSearch] = useState('');
+  const [friendSection, setFriendSection] = useState('all');
+  const [friendLookup, setFriendLookup] = useState('');
+  const [friendQueries, setFriendQueries] = useState({});
   const [directCode, setDirectCode] = useState('');
+  const [directSearchOpen, setDirectSearchOpen] = useState(false);
+  const [directSearchQuery, setDirectSearchQuery] = useState('');
   const [friendContacts, setFriendContacts] = useState([]);
   const [requestError, setRequestError] = useState('');
   useEffect(() => {
@@ -120,15 +123,15 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
   const pending = allFriends.filter(({ status }) => status === 'incoming' || status === 'outgoing');
   const directPeers = directOpen ? allFriends.filter((user) => !user.self && user.code &&
     user.status !== 'blocked' && (knownCodes.has(user.code) || user.status === 'accepted')) : [];
-  const directPeer = directPeers.find((user) => user.code === directCode) ?? directPeers[0];
-  const { messages: directMessages, unread: directUnread, error: directError } = useDirectMessages(directPeer?.code);
+  const directPeer = directPeers.find((user) => user.code === directCode);
+  const { messages: directMessages, sharedMessages, loadOlder, unread: directUnread, error: directError } = useDirectMessages(directPeer?.code, directSearchOpen);
   const unreadTotal = Object.entries(directUnread).reduce((count, [code, pending]) =>
-    count + (code === directPeer?.code || contactsByCode.get(code)?.status === 'blocked' ? 0 : pending), incoming.length);
-  const friendTerm = friendSearch.trim().toLowerCase();
-  const visibleFriends = allFriends.filter((user) => (user.self || user.code) &&
-    user.status !== 'removed' && friendIdentity(user).toLowerCase().includes(friendTerm));
+    count + (contactsByCode.get(code)?.status === 'blocked' ? 0 : pending), 0);
+  const visibleFriends = allFriends.filter((user) => !user.self && user.code && user.code !== ownCode &&
+    user.status !== 'removed' && user.status !== 'blocked');
   const openDirect = (code) => {
-    setDirectSearch('');
+    setDirectSearchOpen(false);
+    setDirectSearchQuery('');
     setDirectCode(code);
     setSection('direct');
   };
@@ -185,7 +188,7 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
               <path d={icon} />
             </svg>
             <span className="rail-button__label" aria-hidden="true">{label}</span>
-            {id === 'direct' && unreadTotal > 0 && <span className="direct-unread rail-button__unread" aria-hidden="true">{unreadTotal > 99 ? '99+' : unreadTotal}</span>}
+            {id === 'direct' && unreadTotal > 0 && <span className="direct-unread-dot" aria-hidden="true" />}
           </button>
         ))}
       </nav>
@@ -195,10 +198,11 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
             {panel('channels')}
           </div>
           {directOpen && (
-            <DirectMessagesSidebar peers={directPeers} peer={directPeer} search={directSearch} onSearch={setDirectSearch} onSelect={setDirectCode} unread={directUnread} />
+            <DirectMessagesSidebar peers={directPeers} peer={directPeer} onSelect={(code) => { setDirectCode(code); setDirectSearchOpen(false); setDirectSearchQuery(''); }} unread={directUnread}
+              onNew={() => { setFriendSection('all'); setSection('friends'); }} />
           )}
           {friendsOpen && (
-            <FriendsSidebar users={visibleFriends} search={friendSearch} onSearch={setFriendSearch} pending={pending} />
+            <FriendsSidebar section={friendSection} onSelect={setFriendSection} users={visibleFriends} />
           )}
           {profileOpen && <ProfileSidebar profile={profileView} contacts={friends.filter((user) => !user.self && user.code)} onNavigate={setSection} />}
           {section === 'help' && (
@@ -221,15 +225,17 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
       </aside>
       {!modsOpen && <div className="main-layout__header">
         {friendsOpen ? (
-          <div className="friends-header">
-            <h1>Red de amigos</h1>
-            <p>Contactos y conexiones directas WebRTC</p>
-          </div>
-        ) : directOpen ? <DirectMessageHeader peer={directPeer} /> : profileOpen ? <ProfileHeader username={profileView.username} /> : <>{header}{status}</>}
+          <FriendsHeader section={friendSection} />
+        ) : directOpen ? <DirectMessageHeader peer={directPeer} searchOpen={directSearchOpen} searchQuery={directSearchQuery} onSearchQuery={setDirectSearchQuery}
+          onToggleSearch={() => { setDirectSearchOpen((open) => !open); setDirectSearchQuery(''); }} /> : profileOpen ? <ProfileHeader username={profileView.username} /> : <>{header}{status}</>}
       </div>}
-      {friendsOpen ? <FriendsWorkspace users={visibleFriends} onDirect={openDirect} onContactAction={SetFriendContact} ownCode={ownCode} />
+      {friendsOpen ? <FriendsWorkspace key={friendSection + friendLookup} section={friendSection} lookup={friendSection === 'add' ? friendLookup : ''}
+        listQuery={friendQueries[friendSection] || ''} onListQuery={(value) => setFriendQueries((previous) => ({ ...previous, [friendSection]: value }))}
+        onFind={(code) => { setFriendLookup(code); setFriendSection('add'); }}
+        users={visibleFriends} onDirect={openDirect} onContactAction={SetFriendContact} ownCode={ownCode} />
         : profileOpen ? <ProfileWorkspace profile={profileView} />
-        : directOpen ? <DirectMessageWorkspace key={directPeer?.code} peer={directPeer} messages={directMessages} historyError={directError}
+        : directOpen ? <DirectMessageWorkspace key={directPeer?.code} peer={directPeer} messages={directMessages} historyError={directError} searchOpen={directSearchOpen} onLoadOlder={loadOlder}
+          searchQuery={directSearchQuery} onSearchQuery={setDirectSearchQuery}
         requests={incoming} requestError={requestError} onRequestAction={async (contact, action) => {
           setRequestError('');
           try {
@@ -266,7 +272,7 @@ export function MainLayout({ layout, header, status, panels, chat, friends, prof
         )}
         {showChannel && selectedChat && chat}
       </main>
-      {directOpen && <DirectSharedItems key={directPeer?.code} messages={directMessages} />}
+      {directOpen && <DirectSharedItems key={directPeer?.code} messages={sharedMessages} />}
       {showChannel && (
         <div className="channel-context" data-pinned={contextPinned} tabIndex={0} aria-label="Panel del canal"
           onContextMenu={(event) => event.preventDefault()}>

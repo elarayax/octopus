@@ -1,5 +1,25 @@
 export namespace main {
 	
+	export class AdminActivity {
+	    id: number;
+	    actor: string;
+	    action: string;
+	    result: string;
+	    time: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AdminActivity(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.actor = source["actor"];
+	        this.action = source["action"];
+	        this.result = source["result"];
+	        this.time = source["time"];
+	    }
+	}
 	export class AudioPrefs {
 	    micGain: number;
 	    playbackGain: number;
@@ -48,6 +68,44 @@ export namespace main {
 	        this.nombre = source["nombre"];
 	        this.subtitulo = source["subtitulo"];
 	        this.icono = source["icono"];
+	    }
+	}
+	export class ChannelInvitation {
+	    id: string;
+	    role: string;
+	    expires: number;
+	    uses: number;
+	    maximum: number;
+	    revoked: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ChannelInvitation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.role = source["role"];
+	        this.expires = source["expires"];
+	        this.uses = source["uses"];
+	        this.maximum = source["maximum"];
+	        this.revoked = source["revoked"];
+	    }
+	}
+	export class ChannelMemberAccess {
+	    code: string;
+	    role: string;
+	    status: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ChannelMemberAccess(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.role = source["role"];
+	        this.status = source["status"];
 	    }
 	}
 	export class SoundSelections {
@@ -126,7 +184,12 @@ export namespace main {
 	    image?: string;
 	    time?: string;
 	    file?: ChatAttachment;
+	    peer: string;
 	    pending: boolean;
+	    delivered: boolean;
+	    read: boolean;
+	    failed: boolean;
+	    seen: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new DirectMessage(source);
@@ -143,7 +206,12 @@ export namespace main {
 	        this.image = source["image"];
 	        this.time = source["time"];
 	        this.file = this.convertValues(source["file"], ChatAttachment);
+	        this.peer = source["peer"];
 	        this.pending = source["pending"];
+	        this.delivered = source["delivered"];
+	        this.read = source["read"];
+	        this.failed = source["failed"];
+	        this.seen = source["seen"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -313,6 +381,9 @@ export namespace main {
 	    access: string;
 	    users?: string[];
 	    locked?: boolean;
+	    roles?: string[];
+	    permissions?: string[];
+	    overrides?: Record<string, Array<string>>;
 	
 	    static createFrom(source: any = {}) {
 	        return new VoiceSpace(source);
@@ -327,6 +398,9 @@ export namespace main {
 	        this.access = source["access"];
 	        this.users = source["users"];
 	        this.locked = source["locked"];
+	        this.roles = source["roles"];
+	        this.permissions = source["permissions"];
+	        this.overrides = source["overrides"];
 	    }
 	}
 

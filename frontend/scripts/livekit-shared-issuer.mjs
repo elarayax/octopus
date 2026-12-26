@@ -28,7 +28,7 @@ createServer(async (request, response) => {
       if (size > 4096) return send(413, {});
       chunks.push(chunk);
     }
-    const { room, identity, name, limit } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const { room, identity, name, limit, microphone, screen, camera } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if (typeof room !== 'string' || !/^octopus-beta-[A-Z0-9]{6}-[a-zA-Z0-9_-]{1,80}$/.test(room) ||
         typeof identity !== 'string' || !/^[A-Z0-9]{6}$/.test(identity) ||
         !Number.isInteger(limit) || limit < 1 || limit > 10) return send(400, {});
@@ -38,9 +38,14 @@ createServer(async (request, response) => {
       attributes: { octopus_user_code: identity },
     });
     token.roomConfig = new RoomConfiguration({ name: room, maxParticipants: limit });
+    const sources = [
+      ...(microphone === true ? [TrackSource.MICROPHONE] : []),
+      ...(camera === true ? [TrackSource.CAMERA] : []),
+      ...(screen === true ? [TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO] : []),
+    ];
     token.addGrant({
-      room, roomJoin: true, canSubscribe: true, canPublish: true, canPublishData: false,
-      canPublishSources: [TrackSource.MICROPHONE, TrackSource.CAMERA, TrackSource.SCREEN_SHARE],
+      room, roomJoin: true, canSubscribe: true, canPublish: sources.length > 0, canPublishData: false,
+      ...(sources.length ? { canPublishSources: sources } : {}),
     });
     send(200, { server_url: serverUrl.href, participant_token: await token.toJwt() });
   } catch {

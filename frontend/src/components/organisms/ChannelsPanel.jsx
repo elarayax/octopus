@@ -20,6 +20,7 @@ export function ChannelsPanel({
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
   const [invite, setInvite] = useState('');
+  const [accessCode, setAccessCode] = useState('');
   const addFormId = useId();
   const code = invite.trim().toUpperCase();
   const term = query.trim().toLowerCase();
@@ -51,7 +52,7 @@ export function ChannelsPanel({
         hidden={!adding}
         onSubmit={(event) => {
           event.preventDefault();
-          onConnect(code);
+          onConnect(code, accessCode.trim());
         }}
       >
         <label htmlFor={`${addFormId}-code`}>ID del canal</label>
@@ -64,6 +65,9 @@ export function ChannelsPanel({
           value={invite}
           onChange={(event) => setInvite(event.target.value)}
         />
+        <label htmlFor={`${addFormId}-invitation`}>Invitación (opcional)</label>
+        <input id={`${addFormId}-invitation`} className="input" value={accessCode}
+          onChange={(event) => setAccessCode(event.target.value)} autoComplete="off" />
         <Button type="submit" variant="info" size="sm" disabled={!/^[A-Z0-9]{6}$/.test(code) || connectingCodes.includes(code)}>
           Unirse
         </Button>

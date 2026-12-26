@@ -5,7 +5,7 @@ export const defaultVoiceRoom = { id: '', name: 'Canal de voz', icon: '♪', lim
 export const permissionGroups = {
   General: ['Visualizar espacios', 'Administrar canal', 'Crear espacios', 'Editar espacios', 'Eliminar espacios', 'Administrar roles', 'Administrar invitaciones'],
   Texto: ['Leer mensajes', 'Enviar texto', 'Enviar imágenes', 'Enviar videos', 'Enviar GIF', 'Adjuntar archivos', 'Compartir enlaces', 'Agregar reacciones', 'Editar mensajes propios', 'Eliminar mensajes propios', 'Consultar historial', 'Moderar mensajes'],
-  Voz: ['Conectarse', 'Usar micrófono', 'Actividad de voz', 'Compartir pantalla', 'Permitir invitados', 'Silenciar participantes', 'Mover participantes', 'Desconectar participantes'],
+  Voz: ['Conectarse', 'Usar micrófono', 'Actividad de voz', 'Compartir pantalla', 'Permitir invitados', 'Compartir cámara', 'Silenciar participantes', 'Mover participantes', 'Desconectar participantes'],
   Moderación: ['Expulsar miembros', 'Prohibir acceso', 'Administrar restricciones', 'Asignar roles', 'Consultar actividad'],
 };
 
@@ -21,7 +21,7 @@ export const textPresets = {
   Personalizado: [],
 };
 
-const voicePermissions = permissionGroups.Voz.slice(0, 5);
+const voicePermissions = permissionGroups.Voz.slice(0, 6);
 const allPermissions = Object.values(permissionGroups).flat();
 
 export function newPreviewItem(kind) {

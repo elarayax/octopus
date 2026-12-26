@@ -102,9 +102,19 @@ func (a *App) initDB() error {
 	_, _ = db.Exec(`ALTER TABLE mensaje ADD COLUMN tipo VARCHAR(10) NOT NULL DEFAULT 'text'`)
 	_, _ = db.Exec(`ALTER TABLE text_chat_message ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'`)
 	_, _ = db.Exec(`ALTER TABLE text_chat_message ADD COLUMN edited INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE text_chat_message ADD COLUMN author_code TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`ALTER TABLE mensaje ADD COLUMN local_author INTEGER NOT NULL DEFAULT 0`)
 	_, _ = db.Exec(`ALTER TABLE mensaje ADD COLUMN local_edit TEXT`)
 	_, _ = db.Exec(`ALTER TABLE mensaje ADD COLUMN local_deleted INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE mensaje ADD COLUMN uid TEXT`)
+	if err := backfillChannelMessageIDs(db); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS mensaje_canal_uid ON mensaje(id_canal, uid) WHERE uid IS NOT NULL AND uid <> ''`); err != nil {
+		return err
+	}
+	_, _ = db.Exec(`ALTER TABLE direct_message ADD COLUMN read_by_peer INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE direct_message ADD COLUMN send_failed INTEGER NOT NULL DEFAULT 0`)
 
 	// Migración: crear canal por defecto para los mensajes existentes
 	_, _ = db.Exec(`INSERT INTO canal (id, codigo, nombre, subtitulo, icono) VALUES (1, 'LOCAL', ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
@@ -333,8 +343,12 @@ func (a *App) GetChatHistory() []Message {
 	if a.db == nil {
 		return []Message{}
 	}
-	if a.currentChannelID == 0 {
-		a.currentChannelID = 1
+	a.mu.Lock()
+	id := a.currentChannelID
+	code := a.currentChannelCodeLocked()
+	a.mu.Unlock()
+	if id == 0 {
+		return []Message{}
 	}
 
 	rows, err := a.db.Query(`
@@ -343,7 +357,7 @@ func (a *App) GetChatHistory() []Message {
 		FROM mensaje
 		WHERE id_canal = ? AND local_deleted = 0
 		ORDER BY creado_en ASC, id ASC
-	`, a.currentChannelID)
+	`, id)
 	if err != nil {
 		return []Message{}
 	}
@@ -354,6 +368,7 @@ func (a *App) GetChatHistory() []Message {
 		var msg Message
 		var contenido string
 		if err := rows.Scan(&msg.ID, &msg.Sender, &contenido, &msg.Kind, &msg.Time, &msg.Own, &msg.Edited); err == nil {
+			msg.ChannelCode = code
 			setMessageContent(&msg, contenido)
 			history = append(history, msg)
 		}

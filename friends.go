@@ -24,7 +24,7 @@ func (a *App) ListFriendContacts() ([]FriendContact, error) {
 	if a.db == nil {
 		return contacts, nil
 	}
-	rows, err := a.db.Query("SELECT peer, name, status FROM friend_contact ORDER BY name, peer")
+	rows, err := a.db.Query("SELECT peer, name, status FROM friend_contact WHERE peer <> ? ORDER BY name, peer", a.GetPersonalChannelCode())
 	if err != nil {
 		return nil, err
 	}

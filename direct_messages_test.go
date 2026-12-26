@@ -89,6 +89,9 @@ func TestDirectMessagesPersistPendingAndReadByContact(t *testing.T) {
 		history[2].Pending || history[2].Text != ana.Body {
 		t.Fatalf("historial incorrecto: %+v, %v", history, err)
 	}
+	if err := app.MarkDirectRead("ABCDEF", []int64{history[2].ID}); err != nil {
+		t.Fatal(err)
+	}
 	counts, err = app.GetDirectUnread()
 	if err != nil || counts["ABCDEF"] != 0 || counts["GHIJKL"] != 1 {
 		t.Fatalf("leer una conversación afectó otra: %v, %v", counts, err)

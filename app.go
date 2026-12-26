@@ -17,18 +17,25 @@ import (
 const VERCEL_URL = "https://server-chat-vercel.vercel.app/api"
 
 type Message struct {
-	ID     int64           `json:"id,omitempty"`
-	Own    bool            `json:"own,omitempty"`
-	Edited bool            `json:"edited,omitempty"`
-	Sender string          `json:"sender"`
-	Text   string          `json:"text"`
-	Kind   string          `json:"kind"`            // "text" o "image"
-	Image  string          `json:"image,omitempty"` // data URL (solo kind=image)
-	Time   string          `json:"time,omitempty"`
-	File   *ChatAttachment `json:"file,omitempty"`
+	ChannelCode string          `json:"channelCode,omitempty"`
+	ID          int64           `json:"id,omitempty"`
+	Own         bool            `json:"own,omitempty"`
+	Edited      bool            `json:"edited,omitempty"`
+	Sender      string          `json:"sender"`
+	Text        string          `json:"text"`
+	Kind        string          `json:"kind"`            // "text" o "image"
+	Image       string          `json:"image,omitempty"` // data URL (solo kind=image)
+	Time        string          `json:"time,omitempty"`
+	File        *ChatAttachment `json:"file,omitempty"`
 }
 
 type Packet struct {
+	MsgID         string `json:"msgId,omitempty"`
+	HistoryPaging bool   `json:"historyPaging,omitempty"`
+	HistoryAfter  int64  `json:"historyAfter,omitempty"`
+	HistoryNext   int64  `json:"historyNext,omitempty"`
+	HistoryPart   int    `json:"historyPart,omitempty"`
+	HistoryParts  int    `json:"historyParts,omitempty"`
 	Type          string `json:"type"` // text/audio/hello/avatar/bye/image/history/roster/channel/voice_join/voice_leave
 	Sender        string `json:"sender"`
 	Text          string `json:"text,omitempty"`
@@ -93,6 +100,8 @@ type App struct {
 	voiceCatalogs     map[string][]VoiceSpace
 	sharedVoiceReply  *sharedVoiceReply
 	memberRoles       map[string]map[string]MemberRole
+	adminTextCatalogs map[string]string
+	adminTextReplies  map[string]chan string
 	voiceRestrictions map[string]voiceRestriction
 	voiceJoinReply    chan string
 	voiceJoinToken    string
@@ -125,6 +134,14 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	a.directCode = getOrCreateFixedCode()
+	for _, code := range []string{"LOCAL", a.directCode} {
+		if config, err := a.loadChannelAdministration(code); err == nil {
+			if a.voiceCatalogs == nil {
+				a.voiceCatalogs = make(map[string][]VoiceSpace)
+			}
+			a.voiceCatalogs[code] = adminVoiceSpaces(config)
+		}
+	}
 	// Restaurar el nombre de usuario guardado de la sesión anterior
 	if saved := a.getSetting("username"); strings.TrimSpace(saved) != "" {
 		a.username = saved
@@ -165,9 +182,13 @@ func (a *App) GetUsername() string {
 func (a *App) SendMessage(text string) string {
 	a.mu.Lock()
 	currentUser := a.username
+	channel := a.currentChannelCodeLocked()
+	code := a.myCode
 	sessions := make([]*PeerSession, 0, len(a.peers))
 	for _, s := range a.peers {
-		sessions = append(sessions, s)
+		if s.channelCode == channel {
+			sessions = append(sessions, s)
+		}
 	}
 	a.mu.Unlock()
 
@@ -176,10 +197,12 @@ func (a *App) SendMessage(text string) string {
 	}
 
 	pkt := Packet{
+		MsgID:  newChannelMessageID(),
+		Room:   channel,
 		Type:   "text",
 		Sender: currentUser,
 		Text:   text,
-		Code:   a.myCode,
+		Code:   code,
 	}
 
 	data, err := json.Marshal(pkt)
@@ -197,7 +220,7 @@ func (a *App) SendMessage(text string) string {
 	}
 
 	if sent > 0 {
-		a.receiveOwnChatMessage(currentUser, "text", text)
+		a.receiveOwnChatMessage(currentUser, "text", text, pkt.MsgID, channel)
 		return "Enviado"
 	}
 
@@ -393,6 +416,12 @@ func (a *App) GetChannelInfo() ChannelInfo {
 // la comparte con los peers
 func (a *App) SetChannelInfo(nombre, subtitulo, icono string) ChannelInfo {
 	info := a.GetChannelInfo()
+	a.mu.Lock()
+	code := a.currentChannelCodeLocked()
+	a.mu.Unlock()
+	if _, ok := a.adminOwner(code); !ok {
+		return info
+	}
 	if v := strings.TrimSpace(nombre); v != "" {
 		info.Nombre = v
 	}

@@ -4,6 +4,7 @@ import { Button, Input } from '../atoms';
 import { AdminAccess, AdminCollection, ChannelIdentityEditor } from './ChannelAdminEditors';
 import { CreateVoiceRoom } from './CreateVoiceRoom';
 import { newPreviewItem, textPresets } from './channelAdminPreview';
+import { CreateChannelInvitation, GetChannelAdminActivity, ListChannelInvitations, RevokeChannelInvitation, ListChannelMembers, SetChannelMemberAccess } from '../../../wailsjs/go/main/App';
 
 
 const sections = {
@@ -18,34 +19,34 @@ const sections = {
 };
 const memberSections = ['general', 'voice', 'text'];
 
-function InvitationsEditor({ code, invites, editable, onCopyCode, onChange }) {
+function InvitationsEditor({ code, invites, editable, onCopyCode, onCreate, onRevoke }) {
   return (
     <div className="channel-admin__stack">
       <div className="channel-admin__row">
         <div><strong>Código de acceso</strong><small>{code}</small></div>
         {editable && <Button variant="secondary" size="sm" onClick={onCopyCode}>Copiar código</Button>}
       </div>
-      <p className="workspace-hint">Las invitaciones de ejemplo sirven para probar duración, usos y revocación. No permiten conectarse.</p>
+      <p className="workspace-hint">Las invitaciones pertenecen a este canal.</p>
       {editable && (
         <form className="channel-admin__form" onSubmit={(event) => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
-          const id = `DEMO-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-          onChange([...invites, { id, hours: fields.get('duration'), uses: fields.get('uses') }], `Generó invitación ${id}`);
+          void onCreate(Number(fields.get('duration')), Number(fields.get('uses')), fields.get('role'));
         }}>
           <label>Duración (horas)<Input name="duration" type="number" defaultValue="24" min="1" max="168" required /></label>
           <label>Usos máximos<Input name="uses" type="number" defaultValue="5" min="1" max="100" required /></label>
-          <Button variant="secondary" type="submit">Generar invitación de prueba</Button>
+          <label>Rol<select name="role" className="select"><option value="member">Miembro</option><option value="guest">Invitado</option></select></label>
+          <Button variant="secondary" type="submit">Generar invitación</Button>
         </form>
       )}
       {invites.length ? (
         <ul className="channel-admin__list">{invites.map((invite) => (
           <li className="channel-admin__row" key={invite.id}>
-            <div><strong>{invite.id}</strong><small>{invite.hours} h · {invite.uses} usos</small></div>
-            {editable && <Button variant="ghost" size="sm" onClick={() => onChange(invites.filter(({ id }) => id !== invite.id), `Revocó invitación ${invite.id}`)}>Revocar</Button>}
+            <div><strong>{invite.id}</strong><small>{new Date(invite.expires * 1000).toLocaleString()} · {invite.uses}/{invite.maximum} usos {invite.revoked ? '· Revocada' : ''}</small></div>
+            {editable && !invite.revoked && <><Button variant="ghost" size="sm" onClick={() => navigator.clipboard.writeText(invite.id)}>Copiar</Button><Button variant="ghost" size="sm" onClick={() => onRevoke(invite.id)}>Revocar</Button></>}
           </li>
         ))}</ul>
-      ) : <p className="workspace-hint">Sin invitaciones de prueba.</p>}
+      ) : <p className="workspace-hint">Sin invitaciones.</p>}
     </div>
   );
 }
@@ -110,6 +111,21 @@ function CreateTextChannel({ onClose, onCreate }) {
 export function ChannelAdmin({ section, editItem, membersPanel, onSectionChange, code, invitationCode, channel, users, ownerName, voiceCounts, onSave, onPickIcon, onCopyCode, preview, setPreview, saveTextChats }) {
   const dialog = useRef(null);
   const [viewAs, setViewAs] = useState('owner');
+  const [invites, setInvites] = useState([]);
+  const [activity, setActivity] = useState([]);
+  const [adminError, setAdminError] = useState('');
+  const [admitted, setAdmitted] = useState([]);
+  const refreshRecords = async () => {
+    try {
+      const [i, a] = await Promise.all([ListChannelInvitations(code), GetChannelAdminActivity(code)]);
+      setInvites(i ?? []); setActivity(a ?? []); setAdminError('');
+    } catch (error) { setAdminError(String(error)); }
+  };
+  useEffect(() => { if (section === 'invitations' || section === 'activity') void refreshRecords(); }, [section, code]);
+  const refreshMembers = async () => {
+    try { setAdmitted(await ListChannelMembers(code) ?? []); } catch (error) { setAdminError(String(error)); }
+  };
+  useEffect(() => { if (section === 'members') void refreshMembers(); }, [section, code]);
   const creatingVoice = section === 'voice-create';
   const creatingText = section === 'text-create';
   const open = Boolean(section) && !creatingVoice && !creatingText;
@@ -128,9 +144,7 @@ export function ChannelAdmin({ section, editItem, membersPanel, onSectionChange,
   const update = async (key, value, action) => {
     const items = typeof value === 'function' && key === 'text' ? value(preview.text) : value;
     if (key === 'text' && !(await saveTextChats(items))) return false;
-    const entry = { id: crypto.randomUUID(), actor: owner.name, action, time: new Date().toLocaleString() };
-    setPreview((current) => ({ ...current, [key]: typeof items === 'function' ? items(current[key]) : items, activity: [entry, ...current.activity] }));
-    return true;
+    return await setPreview((current) => ({ ...current, [key]: typeof items === 'function' ? items(current[key]) : items }), action);
   };
 
   const voiceMembers = users.filter((user) => !user.self && user.code);
@@ -159,14 +173,31 @@ export function ChannelAdmin({ section, editItem, membersPanel, onSectionChange,
   } else if (section === 'voice' || section === 'text' || section === 'roles') {
     content = <AdminCollection key={`${section}-${viewAs}`} kind={section} editItem={editable ? editItem : undefined} items={preview[section]} roles={preview.roles} members={voiceMembers} voiceCounts={voiceCounts} editable={editable} onChange={(items, action) => update(section, items, action)} />;
   } else if (section === 'members') {
-    content = editable ? membersPanel : null;
+    content = editable ? <div className="channel-admin__stack">
+      <h3>Miembros admitidos</h3>
+      {admitted.map((member) => <div className="channel-admin__row" key={member.code}>
+        <div><strong>{member.code}</strong><small>{member.role} · {member.status}</small></div>
+        <Button size="sm" variant="ghost" onClick={async () => { try {
+          await SetChannelMemberAccess(code, member.code, member.status === 'active' ? 'blocked' : 'active'); await refreshMembers();
+        } catch (error) { setAdminError(String(error)); } }}>{member.status === 'active' ? 'Restringir' : 'Restaurar'}</Button>
+        {member.status === 'active' && <Button size="sm" variant="danger" onClick={async () => { try {
+          await SetChannelMemberAccess(code, member.code, 'removed'); await refreshMembers();
+        } catch (error) { setAdminError(String(error)); } }}>Retirar</Button>}
+      </div>)}
+      {membersPanel}
+    </div> : null;
   } else if (section === 'invitations') {
-    content = <InvitationsEditor code={invitationCode} invites={preview.invites} editable={editable} onCopyCode={onCopyCode} onChange={(items, action) => update('invites', items, action)} />;
+    content = <InvitationsEditor code={invitationCode} invites={invites} editable={editable} onCopyCode={onCopyCode}
+      onCreate={async (hours, uses, role) => { try {
+        if (!await setPreview((current) => current, 'Inicializó administración')) return;
+        await CreateChannelInvitation(code, role, hours, uses); await refreshRecords();
+      } catch (error) { setAdminError(String(error)); } }}
+      onRevoke={async (id) => { try { await RevokeChannelInvitation(code, id); await refreshRecords(); } catch (error) { setAdminError(String(error)); } }} />;
   } else if (section === 'privacy') {
     content = <PrivacyEditor privacy={preview.privacy} editable={editable} onChange={(value, action) => update('privacy', value, action)} />;
   } else if (section === 'activity') {
-    content = preview.activity.length ? (
-      <ul className="channel-admin__list">{preview.activity.map((entry) => (
+    content = activity.length ? (
+      <ul className="channel-admin__list">{activity.map((entry) => (
         <li className="channel-admin__row" key={entry.id}><div><strong>{entry.action}</strong><small>{entry.actor} · {entry.time}</small></div></li>
       ))}</ul>
     ) : <p className="workspace-hint">Sin actividad de prueba.</p>;
@@ -174,9 +205,8 @@ export function ChannelAdmin({ section, editItem, membersPanel, onSectionChange,
 
   return (
     <>
-    {creatingVoice && <CreateVoiceRoom members={voiceMembers} onClose={() => onSectionChange(null)} onCreate={(room) => {
-      update('voice', (rooms) => [...rooms, room], `Creó sala de voz: ${room.name}`);
-      onSectionChange(null);
+    {creatingVoice && <CreateVoiceRoom members={voiceMembers} onClose={() => onSectionChange(null)} onCreate={async (room) => {
+      if (await update('voice', (rooms) => [...rooms, room], `Creó sala de voz: ${room.name}`)) onSectionChange(null);
     }} />}
     {creatingText && <CreateTextChannel onClose={() => onSectionChange(null)} onCreate={async (room) => {
       if (await update('text', (rooms) => [...rooms, room], `Creó canal de texto: ${room.name}`)) onSectionChange(null);
@@ -215,6 +245,7 @@ export function ChannelAdmin({ section, editItem, membersPanel, onSectionChange,
                 {!editable && ' Estás viendo el panel en modo de solo lectura.'}
               </p>
               {content}
+              {adminError && <p role="alert">{adminError}</p>}
             </section>
           </div>
         </>

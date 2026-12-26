@@ -15,23 +15,32 @@ La vista de mensajes directos conserva el compositor deshabilitado.
 
 ## Administración
 
-Desde el canal propio, los accesos de creación abren directamente los
-formularios de salas de voz o chats de texto. El panel de administración agrupa
-la edición de la identidad del canal, los espacios y la configuración de
-miembros. La creación de salas contempla nombre, descripción, capacidad, icono
-y visibilidad. Los modos de acceso distinguen salas públicas, privadas, visibles
-con acceso restringido y ocultas.
+Desde el canal propio, los accesos de creación abren los formularios de salas
+de voz o chats de texto. El panel agrupa la identidad del canal, los espacios,
+los miembros, los roles, la privacidad, las invitaciones y la actividad.
+La capacidad de voz admite de 1 a 10 participantes y parte de 6.
+La interfaz ofrece acceso público, privado y visible con acceso restringido.
 
 | Archivo | Responsabilidad |
 |---------|-----------------|
-| `voice_spaces.go` | Publica el catálogo de voz y valida admisión, capacidad y acceso. |
-| `member_moderation.go` | Difunde roles y coordina acciones del anfitrión como mover, silenciar, desconectar o expulsar. |
-| `text_chats.go` | Guarda el catálogo propio y los historiales de los chats de texto adicionales en SQLite. |
+| `channel_admin.go` | Valida y guarda la configuración del propietario, roles y permisos por espacio. |
+| `channel_admission.go` | Comprueba invitaciones, estado de miembros y claves fijadas en el primer contacto. |
+| `voice_spaces.go` y `shared_voice.go` | Publican salas y aplican acceso, cupo y permisos al autorizar LiveKit. |
+| `member_moderation.go` | Coordina las acciones de moderación disponibles en el anfitrión. |
+| `text_chats.go` y `channel_admin_text.go` | Guardan el catálogo y los mensajes y atienden solicitudes autorizadas de otros participantes. |
 
-El panel incluye opciones de administración que todavía son de interfaz.
-Las salas de voz publicadas por el anfitrión son de sesión, mientras que los
-chats de texto adicionales persisten en el equipo propietario. Los dos bots
-del canal personal son participantes simulados para revisar el diseño.
+La configuración se guarda en SQLite por código de canal y propietario.
+Los permisos combinan el rol del miembro con las restricciones del espacio.
+La vista previa de roles no concede permisos. Los controles de voz de LiveKit
+limitan las fuentes de publicación autorizadas por el emisor de tokens.
+Las invitaciones tienen vencimiento, límite de usos y revocación.
+
+El propietario puede administrar su canal desde el backend local. Para un canal
+administrado, el anfitrión verifica la firma de la oferta y conserva la clave
+pública del primer contacto. El código heredado de seis caracteres no acredita
+por sí solo la identidad: la primera asociación requiere confianza. La gestión
+delegada y la transferencia de propiedad siguen pendientes. Los bots del canal
+personal son una simulación de interfaz.
 
 ## Llamadas y presencia
 

@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS mensaje (
     local_author INTEGER NOT NULL DEFAULT 0,
     local_edit TEXT,
     local_deleted INTEGER NOT NULL DEFAULT 0,
+    uid TEXT,
     id_canal INTEGER NOT NULL,
     id_usuario VARCHAR(255) NOT NULL,
     creado_en DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -76,12 +77,46 @@ CREATE TABLE IF NOT EXISTS text_chat_message (
     chat_id TEXT NOT NULL,
     sender TEXT NOT NULL,
     body TEXT NOT NULL,
+    author_code TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'text',
     edited INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS text_chat_message_history ON text_chat_message(channel_code, chat_id, id);
+
+CREATE TABLE IF NOT EXISTS channel_admin_config (
+    channel_code TEXT PRIMARY KEY,
+    owner_code TEXT NOT NULL,
+    settings TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channel_admin_activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_code TEXT NOT NULL,
+    actor_code TEXT NOT NULL,
+    action TEXT NOT NULL,
+    result TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS channel_admin_activity_channel ON channel_admin_activity(channel_code, id);
+CREATE TABLE IF NOT EXISTS channel_invitation (
+    code TEXT PRIMARY KEY,
+    channel_code TEXT NOT NULL,
+    owner_code TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    max_uses INTEGER NOT NULL,
+    uses INTEGER NOT NULL DEFAULT 0,
+    revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS channel_membership (
+    channel_code TEXT NOT NULL,
+    user_code TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    PRIMARY KEY(channel_code, user_code)
+);
 
 CREATE TABLE IF NOT EXISTS direct_message (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,6 +125,8 @@ CREATE TABLE IF NOT EXISTS direct_message (
     own INTEGER NOT NULL,
     delivered INTEGER NOT NULL DEFAULT 0,
     seen INTEGER NOT NULL DEFAULT 0,
+    read_by_peer INTEGER NOT NULL DEFAULT 0,
+    send_failed INTEGER NOT NULL DEFAULT 0,
     sender TEXT NOT NULL,
     kind TEXT NOT NULL,
     body TEXT NOT NULL,

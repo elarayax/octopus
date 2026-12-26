@@ -31,6 +31,9 @@ var vercelClient = &http.Client{
 
 type PeerSession struct {
 	id               string
+	channelCode      string
+	historyMu        sync.Mutex
+	historyAssembly  channelHistoryAssembly
 	pc               *webrtc.PeerConnection
 	dc               *webrtc.DataChannel // texto: fiable y ordenado
 	dca              *webrtc.DataChannel // audio: no fiable, sin orden (baja latencia)
@@ -240,13 +243,14 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 			a.sendHello(dc)
 			a.sendVoiceRoster(remoteID, dc)
 			a.sendVoiceSpaces(remoteID)
+			a.sendAdminTextCatalog(remoteID)
 			a.sendMemberRolesTo(dc)
 			a.sendAvatarTo(dc)
 			// Presentarle también los demás usuarios conocidos (topología
 			// estrella: los clientes no se hablan directo entre ellos)
 			a.sendKnownPeersTo(dc)
 			// Sincronizar historiales: ambos lados piden y responden
-			if raw, err := json.Marshal(Packet{Type: "history_req", Code: a.myCode}); err == nil {
+			if raw, err := json.Marshal(Packet{Type: "history_req", Code: a.myCode, Room: a.peerChannel(remoteID), HistoryPaging: true}); err == nil {
 				_ = dc.SendText(string(raw))
 			}
 			// El host comparte la identidad del canal
@@ -262,6 +266,22 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		var pkt Packet
 		if err := json.Unmarshal(msg.Data, &pkt); err == nil {
+			if isChat && a.handleAdminTextPacket(remoteID, dc, pkt) {
+				return
+			}
+			if isChat {
+				a.mu.Lock()
+				host, channel := a.isHost, a.myCode
+				a.mu.Unlock()
+				if host {
+					if _, err := a.loadChannelAdministration(channel); err == nil {
+						switch pkt.Type {
+						case "text", "", "image", "file", "history", "history_req":
+							return
+						}
+					}
+				}
+			}
 			if pkt.Type == "member_roles" {
 				if isChat {
 					a.receiveMemberRoles(remoteID, pkt)
@@ -298,12 +318,17 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 					return
 				}
 			}
+			if isChat && (pkt.Type == "history_req" || pkt.Type == "history") {
+				a.handleChannelHistoryPacket(remoteID, pkt)
+				return
+			}
 			a.handlePacket(remoteID, pkt)
 
 			// Retransmitir a los demás peers por el canal adecuado
 			a.mu.Lock()
+			source := a.peers[remoteID]
 			for id, session := range a.peers {
-				if id == remoteID {
+				if id == remoteID || source == nil || session.channelCode != source.channelCode {
 					continue
 				}
 				ch := session.dc
@@ -530,10 +555,10 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 		}
 
 	case "image":
-		a.receiveChatAttachment(pkt.Sender, "image", pkt.Image)
+		a.receiveScopedChannelMessage(remoteID, pkt, "image", pkt.Image)
 
 	case "file":
-		a.receiveChatAttachment(pkt.Sender, "file", pkt.Text)
+		a.receiveScopedChannelMessage(remoteID, pkt, "file", pkt.Text)
 
 	case "history_req":
 		// Responder con nuestro historial por el mismo canal
@@ -563,16 +588,16 @@ func (a *App) handlePacket(remoteID string, pkt Packet) {
 			a.mu.Unlock()
 			a.upsertMiembro(pkt.Code, pkt.Sender, "")
 		}
-		chatMsg := Message{
-			Sender: pkt.Sender,
-			Text:   pkt.Text,
-		}
-		a.saveMessage(pkt.Sender, pkt.Text)
-		runtime.EventsEmit(a.ctx, "receive_message", chatMsg)
+		a.receiveScopedChannelMessage(remoteID, pkt, "text", pkt.Text)
 	}
 }
 
 func (a *App) handleIncomingOffer(fromPeerID, offerB64 string) {
+	var authorized bool
+	offerB64, authorized = a.authorizeChannelOffer(offerB64, fromPeerID)
+	if !authorized {
+		return
+	}
 	sdpBytes, err := base64.StdEncoding.DecodeString(offerB64)
 	if err != nil {
 		return
@@ -593,6 +618,10 @@ func (a *App) handleIncomingOffer(fromPeerID, offerB64 string) {
 	}
 
 	a.mu.Lock()
+	session.channelCode = a.currentChannelCodeLocked()
+	if a.isHost && a.myCode != "" {
+		session.channelCode = a.myCode
+	}
 	if old, exists := a.peers[fromPeerID]; exists {
 		if old.pc != nil {
 			_ = old.pc.Close()
@@ -899,6 +928,14 @@ func (a *App) expirePendingPeer(id string, pc *webrtc.PeerConnection) {
 }
 
 func (a *App) ConnectToPeer(input string) string {
+	return a.connectToChannel(input, "")
+}
+
+func (a *App) ConnectToPeerWithInvitation(input, invitation string) string {
+	return a.connectToChannel(input, strings.TrimSpace(invitation))
+}
+
+func (a *App) connectToChannel(input, invitation string) string {
 	raw := strings.TrimSpace(input)
 	target := raw
 
@@ -975,8 +1012,9 @@ func (a *App) ConnectToPeer(input string) string {
 	}
 
 	session := &PeerSession{
-		id: target,
-		pc: pc,
+		id:          target,
+		channelCode: target,
+		pc:          pc,
 	}
 
 	dc, err := pc.CreateDataChannel("chat", nil)
@@ -1065,6 +1103,12 @@ func (a *App) ConnectToPeer(input string) string {
 		return "Error codificando oferta"
 	}
 	offerB64 := base64.StdEncoding.EncodeToString(offerBytes)
+	if signed, err := a.signChannelOffer(target, offerB64, invitation); err == nil {
+		offerB64 = signed
+	} else if invitation != "" {
+		a.discardPendingPeer(target, pc)
+		return "No se pudo verificar la identidad local para la invitación."
+	}
 
 	if err := a.sendSignal(target, "offer", offerB64); err != nil {
 		a.discardPendingPeer(target, pc)

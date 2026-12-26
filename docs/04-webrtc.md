@@ -1,5 +1,10 @@
 # `webrtc.go` — Identidad, señalización y conexiones P2P
 
+> Las secciones siguientes describen el transporte P2P original. Para el
+> enrutamiento y la sincronización vigentes, consulta «Historial por canal» al
+> final de este capítulo. La voz audiovisual utiliza LiveKit cuando se habilita
+> la beta, como se explica en [LiveKit](16-livekit-beta.md).
+
 Es el corazón de la app (~780 líneas). Aquí vive: cómo se genera tu código
 personal, cómo se habla con el buzón de Vercel, y cómo se estabelece una
 conexión WebRTC con el otro usuario.
@@ -698,3 +703,19 @@ inicial no los tiene.
 **Por qué el mensaje de éxito no dice "conectado"**: en este punto solo se
 envió la oferta. La conexión se completará cuando llegue la respuesta. El
 evento `peer_connected` (emitido en `OnOpen`) es el que confirma.
+
+## Historial por canal
+
+`PeerSession.channelCode` identifica el canal de la conexión. El código se
+utiliza para almacenar mensajes y limitar el reenvío a conexiones del mismo
+canal. `channel_history_sync.go` procesa `history_req` y `history` antes del
+reenvío general.
+
+Los clientes compatibles solicitan páginas con `HistoryAfter`. El anfitrión
+responde con el siguiente cursor cuando hay más datos. Las páginas que exceden
+el tamaño previsto se envían en fragmentos y se reconstruyen en la sesión.
+Los canales administrados usan solicitudes específicas al anfitrión y validan
+los permisos antes de entregar contenido.
+
+El transporte audiovisual de la beta permanece en LiveKit. La prueba de
+sincronización local no verifica conectividad multimedia entre redes distintas.

@@ -112,12 +112,16 @@ func (a *App) broadcastChatAttachment(channel string, packet Packet, body string
 		return "El canal cambió antes de enviar el archivo"
 	}
 	packet.Sender, packet.Code = a.username, a.myCode
+	packet.Room, packet.MsgID = channel, newChannelMessageID()
 	raw, err := json.Marshal(packet)
 	if err != nil {
 		return "No se pudo preparar el archivo adjunto"
 	}
 	sent, connected := false, false
 	for _, session := range a.peers {
+		if session.channelCode != channel {
+			continue
+		}
 		if session.dc != nil && session.dc.ReadyState() == webrtc.DataChannelStateOpen {
 			connected = true
 			if session.dc.SendText(string(raw)) == nil {
@@ -128,7 +132,7 @@ func (a *App) broadcastChatAttachment(channel string, packet Packet, body string
 	if connected && !sent {
 		return "No se pudo enviar el adjunto a los participantes"
 	}
-	a.receiveOwnChatMessage(packet.Sender, packet.Type, body)
+	a.receiveOwnChatMessage(packet.Sender, packet.Type, body, packet.MsgID, channel)
 	return "Enviado"
 }
 

@@ -11,13 +11,16 @@ import (
 )
 
 type VoiceSpace struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"name"`
-	Icon   string   `json:"icon"`
-	Limit  int      `json:"limit"`
-	Access string   `json:"access"`
-	Users  []string `json:"users,omitempty"`
-	Locked bool     `json:"locked,omitempty"`
+	ID          string              `json:"id"`
+	Name        string              `json:"name"`
+	Icon        string              `json:"icon"`
+	Limit       int                 `json:"limit"`
+	Access      string              `json:"access"`
+	Users       []string            `json:"users,omitempty"`
+	Locked      bool                `json:"locked,omitempty"`
+	Roles       []string            `json:"roles,omitempty"`
+	Permissions []string            `json:"permissions,omitempty"`
+	Overrides   map[string][]string `json:"overrides,omitempty"`
 }
 
 const defaultVoiceCapacity = 6
@@ -35,7 +38,7 @@ func (a *App) GetVoiceSpaces() []VoiceSpace {
 }
 
 func (a *App) UpdateVoiceSpaces(channel string, spaces []VoiceSpace) {
-	if channel == "" || (channel != "LOCAL" && channel != a.GetPersonalChannelCode()) {
+	if channel == "" || (channel != "LOCAL" && channel != a.directCode) {
 		return
 	}
 	for _, space := range spaces {
@@ -96,7 +99,7 @@ func (a *App) sendVoiceSpaces(remoteID string) {
 		catalog = []VoiceSpace{{Name: "Canal de voz", Icon: "♪", Limit: defaultVoiceCapacity, Access: "Público"}}
 	}
 	for _, space := range catalog {
-		space.Locked = !space.permits(remoteID)
+		space.Locked = !a.voicePermits(channel, space, remoteID, "Conectarse")
 		if space.Locked && (space.Access == "Oculto" || space.Access == "Privado") {
 			continue
 		}
@@ -115,7 +118,7 @@ func (a *App) voiceAdmissionLocked(channel, space, code string) string {
 	if space != "" {
 		limit = 0
 		for _, candidate := range a.voiceCatalogs[channel] {
-			if candidate.ID == space && (code == a.myCode || candidate.permits(code)) {
+			if candidate.ID == space && (code == a.myCode || a.voicePermits(channel, candidate, code, "Conectarse")) {
 				limit = candidate.Limit
 				break
 			}
@@ -285,7 +288,7 @@ func (a *App) voiceSpacePermitsLocked(channel, space, code string) bool {
 	}
 	for _, candidate := range a.voiceCatalogs[channel] {
 		if candidate.ID == space {
-			return candidate.permits(code)
+			return a.voicePermits(channel, candidate, code, "")
 		}
 	}
 	return false
@@ -297,7 +300,7 @@ func (a *App) voiceSpaceVisibleLocked(channel, space, code string) bool {
 	}
 	for _, candidate := range a.voiceCatalogs[channel] {
 		if candidate.ID == space {
-			return candidate.permits(code) || candidate.Access == "Visible con acceso restringido"
+			return a.voicePermits(channel, candidate, code, "") || candidate.Access == "Visible con acceso restringido"
 		}
 	}
 	return false

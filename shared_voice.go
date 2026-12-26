@@ -121,6 +121,7 @@ func (a *App) handleSharedVoicePacket(remoteID string, ch *webrtc.DataChannel, p
 func (a *App) issueSharedVoice(channel, space, identity, name string) sharedVoiceAccess {
 	a.mu.Lock()
 	limit := 0
+	mic, screen, camera := false, false, false
 	if !a.isHost || a.myCode != channel || (identity != channel && a.peers[identity] == nil) {
 		a.mu.Unlock()
 		return sharedVoiceAccess{Error: "El anfitrión debe iniciar el servidor del canal."}
@@ -131,11 +132,17 @@ func (a *App) issueSharedVoice(channel, space, identity, name string) sharedVoic
 	for _, room := range a.voiceCatalogs[channel] {
 		if room.ID == space {
 			limit = 0
-			if identity == channel || room.permits(identity) {
+			if identity == channel || a.voicePermits(channel, room, identity, "Conectarse") {
 				limit = room.Limit
+				mic = identity == channel || a.voicePermits(channel, room, identity, "Usar micrófono")
+				screen = identity == channel || a.voicePermits(channel, room, identity, "Compartir pantalla")
+				camera = identity == channel || a.voicePermits(channel, room, identity, "Compartir cámara")
 			}
 			break
 		}
+	}
+	if space == "" && limit == defaultVoiceCapacity && len(a.voiceCatalogs[channel]) == 0 {
+		mic, screen, camera = true, true, true
 	}
 	a.mu.Unlock()
 	if limit < 1 {
@@ -150,6 +157,7 @@ func (a *App) issueSharedVoice(channel, space, identity, name string) sharedVoic
 	}
 	body, _ := json.Marshal(map[string]any{
 		"room": "octopus-beta-" + channel + "-" + space, "identity": identity, "name": name, "limit": limit,
+		"microphone": mic, "screen": screen, "camera": camera,
 	})
 	failure := sharedVoiceAccess{Error: "No se pudo contactar al servicio de voz del anfitrión."}
 	request, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:7892/token", bytes.NewReader(body))

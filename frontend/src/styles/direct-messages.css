@@ -12,6 +12,33 @@
   gap: 8px;
 }
 .direct-sidebar__heading { justify-content: space-between; }
+.direct-sidebar__heading h2 { min-width: 0; }
+.direct-sidebar__add { flex: none; cursor: pointer; }
+.direct-conversation-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px var(--section-inset);
+  border-bottom: 1px solid var(--color-border);
+}
+.direct-conversation-search svg { width: 16px; height: 16px; flex: none; color: var(--color-text-muted); }
+.direct-conversation-search .input { flex: 1; min-width: 0; }
+.direct-search-results { display: grid; align-content: start; gap: 8px; flex: 1; min-height: 0; overflow: auto; padding: 12px var(--section-inset); }
+.direct-search-results p { margin: 0; color: var(--color-text-muted); }
+.direct-search-results button {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.direct-search-results button:hover { background: var(--color-surface-voice-active); }
+.direct-search-results small { color: var(--color-info-soft); }
 .direct-sidebar__heading h2,
 .direct-sidebar h3,
 .direct-sidebar p { margin: 0; }
@@ -62,6 +89,11 @@
 }
 .rail-button--direct { position: relative; }
 .rail-button__unread { position: absolute; top: 1px; left: 25px; }
+.direct-unread-dot { position: absolute; top: 6px; left: 26px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-success); }
+.direct-message-meta { display: inline-flex; align-items: center; gap: 4px; }
+.direct-message-state { font-size: 0.78rem; line-height: 1; color: var(--color-text-faint); }
+.direct-message-state[data-state='read'] { color: #e9b85c; }
+.direct-message-retry { border: 0; background: transparent; color: #f87171; cursor: pointer; font-weight: 700; padding: 0 3px; }
 .direct-shared__images { display: flex; gap: 6px; flex-wrap: wrap; }
 .direct-shared__images img { display: block; width: 48px; height: 48px; object-fit: cover; border-radius: var(--radius-sm); }
 
@@ -84,7 +116,56 @@
 }
 .direct-header__title { flex-wrap: wrap; }
 .direct-header__actions { flex-wrap: wrap; }
+.direct-header-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 32px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  transition: width 220ms ease, border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+.direct-header-search[data-open='true'] {
+  width: clamp(150px, 18vw, 280px);
+  padding-inline: 8px 3px;
+  border-color: var(--color-border);
+  background: var(--color-neutral);
+}
+.direct-header-search[data-open='true']:focus-within {
+  border-color: var(--color-info);
+  box-shadow: inset 0 0 0 1px var(--color-info);
+}
+.direct-header-search > svg { flex: none; color: var(--color-text-muted); }
+.direct-header-search .input { flex: 1; min-width: 0; padding: 5px 0; border: 0; background: transparent; }
+.direct-header-search .input:focus-visible { outline: none; box-shadow: none; }
+.direct-header__actions .direct-header-search .direct-header-search__close {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--color-danger);
+  line-height: 1;
+}
+.direct-header-search__close svg { display: block; width: 14px; height: 14px; }
+.direct-header-search__close:focus-visible { outline: 1px solid var(--color-danger); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) {
+  .direct-header-search { transition: none; }
+}
 .direct-peer__text small { overflow-wrap: anywhere; }
+.direct-load-older {
+  display: block;
+  margin: 8px auto 14px;
+  padding: 5px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-neutral);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
 .direct-header p { margin: 2px 0 0; font-size: 0.75rem; color: var(--color-text-muted); }
 .direct-header__actions .btn {
   display: grid;

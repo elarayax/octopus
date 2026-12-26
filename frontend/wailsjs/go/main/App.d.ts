@@ -6,11 +6,19 @@ export function ChangeOwnChatMessage(arg1:string,arg2:string,arg3:number,arg4:st
 
 export function ConnectToPeer(arg1:string):Promise<string>;
 
+export function ConnectToPeerWithInvitation(arg1:string,arg2:string):Promise<string>;
+
+export function CreateChannelInvitation(arg1:string,arg2:string,arg3:number,arg4:number):Promise<string>;
+
 export function GetAudioPrefs():Promise<main.AudioPrefs>;
 
 export function GetAvatar():Promise<string>;
 
 export function GetCanales():Promise<Array<main.CanalEntry>>;
+
+export function GetChannelAdminActivity(arg1:string):Promise<Array<main.AdminActivity>>;
+
+export function GetChannelAdministration(arg1:string):Promise<string>;
 
 export function GetChannelInfo():Promise<main.ChannelInfo>;
 
@@ -44,6 +52,10 @@ export function JoinVoiceSpace(arg1:string,arg2:string):Promise<void>;
 
 export function LeaveChannel(arg1:string):Promise<void>;
 
+export function ListChannelInvitations(arg1:string):Promise<Array<main.ChannelInvitation>>;
+
+export function ListChannelMembers(arg1:string):Promise<Array<main.ChannelMemberAccess>>;
+
 export function ListFriendContacts():Promise<Array<main.FriendContact>>;
 
 export function LoadCustomCSS():Promise<string>;
@@ -52,9 +64,13 @@ export function LoadCustomLayout():Promise<main.ModLayout>;
 
 export function LoadModSound(arg1:string):Promise<main.ModSoundAsset>;
 
+export function MarkDirectRead(arg1:string,arg2:Array<number>):Promise<void>;
+
 export function ModerateMember(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
 
 export function OpenDirectHistory(arg1:string):Promise<Array<main.DirectMessage>>;
+
+export function OpenDirectHistoryPage(arg1:string,arg2:number):Promise<Array<main.DirectMessage>>;
 
 export function OpenModsFolder():Promise<string>;
 
@@ -63,6 +79,12 @@ export function QueueDirectAttachment(arg1:string,arg2:string,arg3:string,arg4:b
 export function QueueDirectText(arg1:string,arg2:string):Promise<void>;
 
 export function RequestSharedVoiceAccess(arg1:string,arg2:string):Promise<string>;
+
+export function RetryDirectMessage(arg1:string,arg2:number):Promise<void>;
+
+export function RevokeChannelInvitation(arg1:string,arg2:string):Promise<void>;
+
+export function SaveChannelAdministration(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function SaveChannelSoundConfig(arg1:string,arg2:string):Promise<void>;
 
@@ -91,6 +113,8 @@ export function SetAvatarFromDialog():Promise<string>;
 export function SetChannelIconFromDialog():Promise<string>;
 
 export function SetChannelInfo(arg1:string,arg2:string,arg3:string):Promise<main.ChannelInfo>;
+
+export function SetChannelMemberAccess(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function SetFriendContact(arg1:string,arg2:string,arg3:string):Promise<void>;
 

@@ -3,7 +3,7 @@ import { Room, RoomEvent, Track } from 'livekit-client';
 import { Button } from '../atoms';
 import { VoiceStage } from './VoicePanel';
 import { createLiveKitMicProcessor } from './liveKitMicProcessor';
-import { RequestSharedVoiceAccess } from '../../../wailsjs/go/main/App';
+import { JoinVoiceSpace, RequestSharedVoiceAccess, SetVoicePresence } from '../../../wailsjs/go/main/App';
 
 
 function MediaTrack({ track, local, deafened, volume }) {
@@ -29,7 +29,29 @@ const refreshEvents = [
   RoomEvent.ActiveSpeakersChanged,
 ];
 
-export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, personal, voiceRoom, profile, presence, audioPrefs, simulatedParticipants, onClose, onOccupancy, onFriendRequest }) {
+// Serialize presence changes across room switches and React effect cleanup.
+let presenceQueue = Promise.resolve();
+function updateVoicePresence(action) {
+  const next = presenceQueue.then(action);
+  presenceQueue = next.catch(() => {});
+  return next;
+}
+
+async function setParticipantMicrophone(participant, enabled, processor, deviceId) {
+  const publication = await participant.setMicrophoneEnabled(enabled,
+    enabled && deviceId && deviceId !== 'default' ? { deviceId } : undefined);
+  const track = publication?.audioTrack;
+  if (enabled && track && track.getProcessor() !== processor) {
+    try {
+      await track.setProcessor(processor);
+    } catch (error) {
+      await participant.setMicrophoneEnabled(false);
+      throw error;
+    }
+  }
+}
+
+export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, presenceChannel, personal, voiceRoom, profile, presence, audioPrefs, simulatedParticipants, presenceMembers, moderation, onClose, onOccupancy, onVoiceState, onFriendRequest }) {
   const [room, setRoom] = useState(null);
   const [, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -40,6 +62,8 @@ export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, pers
   const restoreMicrophone = useRef(false);
   const [micProcessor] = useState(() => createLiveKitMicProcessor(audioPrefs.meterRef, audioPrefs.micGain));
   const { selectedId, outputId, micGain, playbackGain, refreshDevices: refreshAudioDevices } = audioPrefs;
+  const selectedMic = useRef(selectedId);
+  selectedMic.current = selectedId;
 
   useEffect(() => {
     micProcessor.setGain(micGain);
@@ -82,8 +106,16 @@ export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, pers
       webAudioMix: true,
     });
     const controller = new AbortController();
+    let presenceJoined = false;
+    const releasePresence = () => updateVoicePresence(async () => {
+      if (presenceJoined) {
+        presenceJoined = false;
+        await SetVoicePresence(false);
+      }
+    }).catch(() => {});
     const update = () => refresh((revision) => revision + 1);
     const disconnected = () => {
+      void releasePresence();
       setRoom(null);
       setError('Se cerró la conexión de voz.');
     };
@@ -137,8 +169,40 @@ export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, pers
           if (!controller.signal.aborted) throw new Error('El servicio autorizó una sala distinta.');
           return;
         }
+        try {
+          await updateVoicePresence(async () => {
+            if (controller.signal.aborted) return;
+            await JoinVoiceSpace(presenceChannel, space);
+            presenceJoined = true;
+          });
+        } catch (failure) {
+          await session.disconnect();
+          throw failure;
+        }
+        if (controller.signal.aborted) {
+          await releasePresence();
+          await session.disconnect();
+          return;
+        }
+        // Match the existing voice flow: joining enables the microphone. A denied
+        // microphone must not prevent listening to the room.
+        try {
+          await setParticipantMicrophone(session.localParticipant, true, micProcessor, selectedMic.current);
+        } catch (failure) {
+          if (!controller.signal.aborted) setError(`No se pudo activar el micrófono: ${failure?.message || 'revisa los permisos del dispositivo.'}`);
+        }
+        if (controller.signal.aborted) {
+          await session.disconnect();
+          return;
+        }
+        if (session.state !== 'connected') {
+          await releasePresence();
+          await session.disconnect();
+          throw new Error('Se interrumpió la conexión de voz.');
+        }
         setRoom(session);
       } catch (failure) {
+        void releasePresence();
         if (!controller.signal.aborted) {
           setError(typeof failure === 'string' ? failure : failure?.message || 'No se pudo conectar a voz.');
         }
@@ -147,11 +211,12 @@ export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, pers
     void connect();
     return () => {
       controller.abort();
+      void releasePresence();
       refreshEvents.forEach((event) => session.off(event, update));
       session.off(RoomEvent.Disconnected, disconnected);
       void session.disconnect();
     };
-  }, [channelCode, personal, roomName, tokenEndpoint, voiceRoom.id]);
+  }, [channelCode, personal, presenceChannel, roomName, tokenEndpoint, voiceRoom.id, micProcessor]);
 
   const run = async (action) => {
     setBusy(true);
@@ -166,29 +231,30 @@ export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, pers
   };
 
   const local = room?.localParticipant;
+  const restricted = Boolean(moderation?.muted || moderation?.deafened);
+  const effectiveDeafened = deafened || Boolean(moderation?.deafened);
+  useEffect(() => {
+    if (local && restricted && local.isMicrophoneEnabled) {
+      local.setMicrophoneEnabled(false).catch(() => setError('No se pudo silenciar el micrófono.'));
+    }
+  }, [local, restricted]);
   const remote = room ? [...room.remoteParticipants.values()] : [];
   const tracks = room ? [local, ...remote].flatMap((participant) =>
     [...participant.trackPublications.values()].filter(({ track, isMuted }) => track && !isMuted).map(({ track, trackSid, source }) =>
       ({ track, trackSid, source, participant }))) : [];
   const connected = room?.state === 'connected';
   const occupancy = room ? remote.length + 1 : 0;
+  const microphoneEnabled = Boolean(local?.isMicrophoneEnabled);
+  useEffect(() => {
+    if (room) onVoiceState({ roomId: voiceRoom.id, muted: !microphoneEnabled, deafened, speaking: Boolean(local?.isSpeaking) });
+  }, [room, voiceRoom.id, microphoneEnabled, deafened, local?.isSpeaking, onVoiceState]);
+  useEffect(() => () => onVoiceState(null), [onVoiceState]);
   useEffect(() => {
     onOccupancy(occupancy);
     return () => onOccupancy(0);
   }, [occupancy, onOccupancy]);
 
-  const setMicrophone = async (enabled) => {
-    const publication = await local.setMicrophoneEnabled(enabled);
-    const track = publication?.audioTrack;
-    if (enabled && track && track.getProcessor() !== micProcessor) {
-      try {
-        await track.setProcessor(micProcessor);
-      } catch (error) {
-        await local.setMicrophoneEnabled(false);
-        throw error;
-      }
-    }
-  };
+  const setMicrophone = (enabled) => setParticipantMicrophone(local, enabled, micProcessor, selectedMic.current);
 
   const toggleDeafen = async () => {
     if (!deafened) restoreMicrophone.current = local.isMicrophoneEnabled;
@@ -218,17 +284,18 @@ export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, pers
     joining: !room && !error,
     joinLabel: error && !room ? 'Volver' : undefined,
     muted: !local?.isMicrophoneEnabled,
-    muteDisabled: deafened,
-    deafened,
+    muteDisabled: effectiveDeafened || restricted,
+    deafened: effectiveDeafened,
     controlsDisabled: unavailable,
     remoteSpeaking: remote.some((participant) => participant.isSpeaking),
     toggleMute: () => run(() => setMicrophone(!local.isMicrophoneEnabled)),
-    toggleDeafen: () => run(toggleDeafen),
+    toggleDeafen: () => !moderation?.deafened && run(toggleDeafen),
     leave: onClose,
     join: onClose,
   };
   const attendees = (room ? [local, ...remote] : []).map((participant) => {
     const self = participant === local;
+    const member = !self && presenceMembers.find((user) => user.code === participant.attributes.octopus_user_code);
     const renderTrack = (source) => {
       const publication = participant.getTrackPublication(source);
       return publication?.track && !publication.isMuted && <MediaTrack track={publication.track} local={self} />;
@@ -237,12 +304,12 @@ export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, pers
       id: participant.identity,
       name: self ? profile.username || 'Tú' : participant.name || participant.identity,
       avatar: self ? profile.avatar : undefined,
-      status: self ? presence : 'available',
+      status: self ? presence : member?.voiceStatus || 'available',
       code: self ? undefined : participant.attributes.octopus_user_code,
       onFriendRequest,
       speaking: participant.isSpeaking,
       muted: !participant.isMicrophoneEnabled,
-      deafened: self && deafened,
+      deafened: self ? deafened : Boolean(member?.voiceDeafened || member?.adminDeafened),
       camera: renderTrack(Track.Source.Camera),
       screenShare: renderTrack(Track.Source.ScreenShare),
     };
@@ -257,7 +324,7 @@ export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, pers
       {!room && !error && <Button size="sm" variant="ghost" onClick={onClose}>Cancelar</Button>}
       {room && !room.canPlaybackAudio && <Button size="sm" onClick={() => run(() => room.startAudio())}>Activar sonido</Button>}
       {tracks.filter(({ track, participant }) => track.kind === Track.Kind.Audio && participant !== local)
-        .map(({ track, trackSid }) => <MediaTrack key={trackSid} track={track} deafened={deafened} volume={playbackGain} />)}
+        .map(({ track, trackSid }) => <MediaTrack key={trackSid} track={track} deafened={effectiveDeafened} volume={playbackGain} />)}
     </VoiceStage>
   );
 }

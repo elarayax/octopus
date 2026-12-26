@@ -152,6 +152,7 @@
 
 .friends-workspace {
   grid-area: chat;
+  container-type: inline-size;
   min-width: 0;
   min-height: 0;
   overflow: auto;
@@ -177,8 +178,20 @@
 
 .friends-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(230px, (100% - 24px) / 3)), 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+}
+
+@container (max-width: 920px) {
+  .friends-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@container (max-width: 690px) {
+  .friends-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (max-width: 450px) {
+  .friends-cards { grid-template-columns: minmax(0, 1fr); }
 }
 .friends-card { display: grid; gap: 12px; min-width: 0; }
 .friends-card:has(.friends-card__menu) { cursor: pointer; }
@@ -200,3 +213,60 @@ button.friends-card__menu { background: transparent; border: 0; cursor: pointer;
   .friends-request { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .friends-request .btn { grid-column: 1 / -1; justify-self: start; }
 }
+.friends-section-link {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text, #dce5ec);
+  text-align: left;
+  cursor: pointer;
+}
+
+.friends-section-link:hover,
+.friends-section-link[aria-current='page'] {
+  background: #24323b;
+}
+
+.friends-sidebar { gap: 18px; align-content: start; }
+.friends-navigation { display: grid; gap: 4px; }
+.friends-navigation .friends-section-link {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 8px 10px;
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+.friends-section-link__icon {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--color-text-muted);
+}
+.friends-section-link__icon svg { width: 18px; height: 18px; }
+.friends-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+.friends-status-dot--away { background: var(--color-warning); }
+.friends-status-dot--offline { background: var(--color-text-faint); }
+.friends-section-link__count {
+  min-width: 20px;
+  padding: 2px 5px;
+  border-radius: 10px;
+  background: var(--color-surface-voice-active);
+  color: var(--color-info-soft);
+  text-align: center;
+  font: 600 0.7rem/1.3 var(--font-mono);
+}
+.friends-section-link:focus-visible { outline: 2px solid var(--color-info); outline-offset: 1px; }
+.friends-workspace .friends-cards { gap: 14px; }
+.friends-workspace .friends-card { align-content: start; }

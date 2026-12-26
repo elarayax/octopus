@@ -5,6 +5,7 @@ import {
   GetPersonalChannelCode,
   SwitchToCanal,
   ConnectToPeer,
+  ConnectToPeerWithInvitation,
   LeaveChannel,
 } from '../../wailsjs/go/main/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
@@ -69,7 +70,7 @@ export function useChannels({ onSwitch, notify, connectedCodes = [], serverReady
   );
 
   const connectTo = useCallback(
-    async (codigo) => {
+    async (codigo, invitation = '') => {
       if (codigo === personalCode) {
         notify('Ese es el ID de tu propio canal.', 'error');
         return;
@@ -92,7 +93,7 @@ export function useChannels({ onSwitch, notify, connectedCodes = [], serverReady
           return;
         }
         setSelectedCode(codigo);
-        const res = await ConnectToPeer(codigo);
+        const res = invitation ? await ConnectToPeerWithInvitation(codigo, invitation) : await ConnectToPeer(codigo);
         if (res && res.startsWith('Solicitud enviada')) {
           notify(`Conectando a ${codigo}...`, 'success');
         } else if (res && res.startsWith('Ya estás conectado')) {

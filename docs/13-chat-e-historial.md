@@ -3,10 +3,10 @@
 ## Conversaciones y búsqueda
 
 `ChatPage.jsx` selecciona el chat y monta `ChannelChatWorkspace.jsx`. General
-usa `useChat.js`, el historial SQLite y el transporte WebRTC. Los chats
-adicionales del canal propio usan el catálogo y el historial local de
-`text_chats.go`. Cada chat adicional guarda sus mensajes por código de canal e ID
-de chat.
+usa `useChat.js` para el historial heredado. Los chats administrados utilizan
+`text_chats.go` y `channel_admin_text.go`. El anfitrión conserva el catálogo y
+el historial por código de canal e ID de chat, y responde a las solicitudes de
+lectura y envío después de comprobar los permisos.
 
 El encabezado muestra el nombre y el icono del chat seleccionado. **Buscar
 mensajes** filtra el historial por texto, autor, nombre de archivo o enlace.
@@ -33,6 +33,36 @@ se abren desde el chat.
 4. Una imagen se abre en un visor centrado al hacer clic. El visor tiene un
    marco fino y dos controles arriba a la derecha: descargar y cerrar. Los
    demás archivos se guardan desde el mensaje o desde el historial compartido.
+
+## Sincronización por canal
+
+`channel_history_sync.go` sincroniza el historial heredado mediante los canales
+de datos WebRTC. Cada conexión conserva el código del canal y los mensajes se
+guardan en ese canal aunque cambie la selección de la interfaz. El anfitrión
+reenvía los paquetes a conexiones del mismo canal.
+
+La solicitud `history_req` negocia paginación. Cada página utiliza un cursor
+local de SQLite y los mensajes llevan un identificador compartido. Las páginas
+grandes se fragmentan y se reconstruyen por conexión. El índice de SQLite evita
+insertar dos veces el mismo identificador en un canal. Los registros antiguos
+reciben una huella derivada de sus datos y de su posición entre duplicados.
+Los clientes antiguos tienen compatibilidad limitada con la paginación.
+
+`useChat.js` filtra eventos por canal y combina la carga inicial con los
+mensajes recibidos mientras se consulta el historial. Los mensajes directos
+usan `direct_messages.go` y mantienen su propio historial por contacto.
+
+## Mensajes directos pendientes
+
+`direct_messages.go` guarda texto, imágenes y archivos en `direct_message` con
+el código del destinatario. `QueueDirectText` y `QueueDirectAttachment` crean
+un envío pendiente para un contacto conocido y no bloqueado.
+
+El proceso de salida intenta conectar con el contacto y conserva los mensajes
+sin confirmación para reintentar. Los acuses distinguen entrega y lectura.
+`DirectMessagesView.jsx` muestra el historial de la persona seleccionada y
+los indicadores de pendientes. La conexión depende de que el destinatario
+esté disponible y pueda establecerse WebRTC.
 
 ## Edición y eliminación
 

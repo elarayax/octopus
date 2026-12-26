@@ -56,3 +56,29 @@ Abre el mismo canal y sala en dos equipos, activa micrófono y cámara en ambos 
 3. Para desactivar esta preparación, define `VITE_OCTOPUS_LIVEKIT_LOCAL=0` en `frontend/.env.development.local`. Si configuras `VITE_OCTOPUS_LIVEKIT_TOKEN_ENDPOINT`, Octopus usa ese servicio compartido.
 
 El emisor local de Vite funciona en desarrollo para el canal personal. Para pruebas con equipos remotos usa la configuración compartida descrita arriba.
+
+## Lista de comprobación con varios equipos
+
+Cuando haya participantes disponibles, ejecutar primero con dos y después con tres equipos. Registrar los resultados por separado para la conexión de Octopus y la de LiveKit.
+
+1. Conectar todos al mismo ID y seleccionar la misma sala. Verificar el catálogo y que cada persona vea a las demás una sola vez.
+2. Activar el micrófono de cada participante y comprobar audio en ambos sentidos. Probar silencio y ensordecimiento, verificando también los indicadores de los demás.
+3. Salir de voz y comprobar que se actualice la lista. Volver a entrar y repetir en otra sala para comprobar el aislamiento.
+4. Interrumpir brevemente la red de un participante y comprobar la reconexión, la presencia y la recuperación del audio.
+5. Repetir desde redes distintas. Si falla, distinguir autorización, señalización P2P y transporte multimedia de LiveKit. Registrar estado ICE, pérdida de paquetes y latencia sin guardar tokens ni claves.
+6. Detener por separado el anfitrión de Octopus, el emisor y el servidor LiveKit durante una prueba controlada. Registrar qué conexiones existentes continúan y qué nuevas entradas fallan.
+
+## Compatibilidad con administración y sincronización
+
+La integración de `arreglos_generales` conservó LiveKit para voz, cámara y
+pantalla. La paginación del historial de texto utiliza el canal de datos de
+Octopus y funciona independientemente de las pistas multimedia.
+
+En canales administrados, el anfitrión valida el acceso a la sala y el emisor
+limita las fuentes de publicación incluidas en el token. Los permisos de
+administración y la sincronización del catálogo se describen en
+[Administración y voz](14-administracion-y-voz.md).
+
+Las pruebas automatizadas de Go y la compilación del frontend pasaron en la
+integración local. Queda pendiente verificar audio, vídeo y pantalla entre
+equipos reales en redes distintas.

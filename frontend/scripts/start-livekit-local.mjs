@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { access, mkdir, mkdtemp, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { env as processEnv } from 'node:process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
@@ -43,7 +44,10 @@ async function installServer(cache, executable) {
   const staging = await mkdtemp(join(cache, 'install-'));
   const archive = join(staging, archiveName);
   await writeFile(archive, bytes);
-  await run('tar.exe', ['-xf', archive, '-C', staging], { windowsHide: true, timeout: 30_000 });
+  // Use the Windows extractor and relative paths. GNU tar can interpret C: as
+  // a remote archive host, even when the argument was passed without a shell.
+  const tar = join(processEnv.SystemRoot, 'System32', 'tar.exe');
+  await run(tar, ['-xf', archiveName], { cwd: staging, windowsHide: true, timeout: 30_000 });
   await rename(join(staging, 'livekit-server.exe'), executable);
 }
 
@@ -52,7 +56,7 @@ export async function startLiveKitLocal() {
   if (status === 'livekit') return;
   if (status === 'occupied') throw new Error('Otro servicio ya usa el puerto 7880.');
 
-  const cache = join(process.env.LOCALAPPDATA, 'Octopus', `livekit-${version}`);
+  const cache = join(processEnv.LOCALAPPDATA, 'Octopus', `livekit-${version}`);
   const executable = join(cache, 'livekit-server.exe');
   try {
     await access(executable);
@@ -61,17 +65,17 @@ export async function startLiveKitLocal() {
     await installServer(cache, executable);
   }
 
-  const process = spawn(executable, ['--dev', '--bind', '127.0.0.1'], {
+  const serverProcess = spawn(executable, ['--dev', '--bind', '127.0.0.1'], {
     detached: true, stdio: 'ignore', windowsHide: true,
   });
   await new Promise((resolve, reject) => {
-    process.once('spawn', resolve);
-    process.once('error', reject);
+    serverProcess.once('spawn', resolve);
+    serverProcess.once('error', reject);
   });
-  process.unref();
+  serverProcess.unref();
   for (let attempt = 0; attempt < 20; attempt++) {
     if (await localStatus() === 'livekit') return;
-    if (process.exitCode !== null) break;
+    if (serverProcess.exitCode !== null) break;
     await delay(250);
   }
   throw new Error('LiveKit no pudo iniciar en 127.0.0.1:7880.');

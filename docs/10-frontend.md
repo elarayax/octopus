@@ -1,5 +1,8 @@
 # Frontend — el puente Go ↔ React
 
+> Para la sincronización actual del chat, consulta también «Carga y eventos
+> por canal» al final de este capítulo.
+
 Aunque el foco de esta documentación es Go, el frontend es la mitad del
 problema (fue donde estaban dos de los bugs másxyl). Aquí se explica cómo
 se comunican ambas partes.
@@ -244,3 +247,14 @@ cd frontend && npm run build
 
 Si el binding existe pero la app no lo ve, es que el `frontend/dist`
 embebido está viejo: recompila el frontend **y** el binario.
+
+## Carga y eventos por canal
+
+`useChat.js` recibe el código seleccionado. Al cambiar de canal invalida las
+consultas anteriores y filtra los eventos `receive_message` y
+`history_synced` por código cuando está disponible. Al terminar la carga
+combina el historial con mensajes recibidos durante la consulta.
+
+`ChatPage.jsx` consulta el catálogo y el historial de los chats administrados
+por separado. Los eventos `admin_text_updated` actualizan esa vista.
+La navegación y la vista de roles conservan su estructura visual.

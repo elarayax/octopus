@@ -10,6 +10,14 @@ export function ConnectToPeer(arg1) {
   return window['go']['main']['App']['ConnectToPeer'](arg1);
 }
 
+export function ConnectToPeerWithInvitation(arg1, arg2) {
+  return window['go']['main']['App']['ConnectToPeerWithInvitation'](arg1, arg2);
+}
+
+export function CreateChannelInvitation(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['CreateChannelInvitation'](arg1, arg2, arg3, arg4);
+}
+
 export function GetAudioPrefs() {
   return window['go']['main']['App']['GetAudioPrefs']();
 }
@@ -20,6 +28,14 @@ export function GetAvatar() {
 
 export function GetCanales() {
   return window['go']['main']['App']['GetCanales']();
+}
+
+export function GetChannelAdminActivity(arg1) {
+  return window['go']['main']['App']['GetChannelAdminActivity'](arg1);
+}
+
+export function GetChannelAdministration(arg1) {
+  return window['go']['main']['App']['GetChannelAdministration'](arg1);
 }
 
 export function GetChannelInfo() {
@@ -86,6 +102,14 @@ export function LeaveChannel(arg1) {
   return window['go']['main']['App']['LeaveChannel'](arg1);
 }
 
+export function ListChannelInvitations(arg1) {
+  return window['go']['main']['App']['ListChannelInvitations'](arg1);
+}
+
+export function ListChannelMembers(arg1) {
+  return window['go']['main']['App']['ListChannelMembers'](arg1);
+}
+
 export function ListFriendContacts() {
   return window['go']['main']['App']['ListFriendContacts']();
 }
@@ -102,12 +126,20 @@ export function LoadModSound(arg1) {
   return window['go']['main']['App']['LoadModSound'](arg1);
 }
 
+export function MarkDirectRead(arg1, arg2) {
+  return window['go']['main']['App']['MarkDirectRead'](arg1, arg2);
+}
+
 export function ModerateMember(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ModerateMember'](arg1, arg2, arg3, arg4);
 }
 
 export function OpenDirectHistory(arg1) {
   return window['go']['main']['App']['OpenDirectHistory'](arg1);
+}
+
+export function OpenDirectHistoryPage(arg1, arg2) {
+  return window['go']['main']['App']['OpenDirectHistoryPage'](arg1, arg2);
 }
 
 export function OpenModsFolder() {
@@ -124,6 +156,18 @@ export function QueueDirectText(arg1, arg2) {
 
 export function RequestSharedVoiceAccess(arg1, arg2) {
   return window['go']['main']['App']['RequestSharedVoiceAccess'](arg1, arg2);
+}
+
+export function RetryDirectMessage(arg1, arg2) {
+  return window['go']['main']['App']['RetryDirectMessage'](arg1, arg2);
+}
+
+export function RevokeChannelInvitation(arg1, arg2) {
+  return window['go']['main']['App']['RevokeChannelInvitation'](arg1, arg2);
+}
+
+export function SaveChannelAdministration(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveChannelAdministration'](arg1, arg2, arg3);
 }
 
 export function SaveChannelSoundConfig(arg1, arg2) {
@@ -180,6 +224,10 @@ export function SetChannelIconFromDialog() {
 
 export function SetChannelInfo(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetChannelInfo'](arg1, arg2, arg3);
+}
+
+export function SetChannelMemberAccess(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetChannelMemberAccess'](arg1, arg2, arg3);
 }
 
 export function SetFriendContact(arg1, arg2, arg3) {

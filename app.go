@@ -98,13 +98,11 @@ type App struct {
 	voiceRoomCode     string
 	voiceSpace        string
 	voiceCatalogs     map[string][]VoiceSpace
-	sharedVoiceReply  *sharedVoiceReply
+	voiceRequests     map[string]*voiceRequest
 	memberRoles       map[string]map[string]MemberRole
 	adminTextCatalogs map[string]string
 	adminTextReplies  map[string]chan string
 	voiceRestrictions map[string]voiceRestriction
-	voiceJoinReply    chan string
-	voiceJoinToken    string
 	voiceReservations map[string]voiceReservation
 	voiceAvailability string
 	voiceMuted        bool
@@ -249,6 +247,9 @@ func (a *App) SwitchToCanal(codigo string) string {
 	info, id := a.getCanalByCodigo(codigo)
 	if id == 0 || id == a.currentChannelID {
 		id = a.upsertCanal(codigo, info.Nombre, info.Subtitulo, info.Icono)
+	}
+	if previous := a.currentChannelCodeLocked(); previous != "" && previous != codigo {
+		a.cancelVoiceRequestsLocked(previous)
 	}
 	a.currentChannelID = id
 	a.mu.Unlock()

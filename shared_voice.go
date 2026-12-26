@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/webrtc/v4"
@@ -17,9 +18,77 @@ import (
 
 var voiceRoomID = regexp.MustCompile(`^[A-Z0-9]{6}/[a-zA-Z0-9_-]{0,80}$`)
 
-type sharedVoiceReply struct {
-	host, space, request string
-	result               chan string
+type voiceRequest struct {
+	host, space, replyType string
+	channel                *webrtc.DataChannel
+	result                 chan voiceResponse
+}
+
+type voiceResponse struct {
+	text string
+	err  error
+}
+
+var voiceRequestSequence atomic.Uint64
+
+// Correlate replies independently so a second join cannot replace the first.
+func (a *App) requestVoicePacket(host, space, requestType, replyType string, timeout time.Duration) (string, error) {
+	a.mu.Lock()
+	session := a.peers[host]
+	if host != a.currentChannelCodeLocked() || session == nil || session.dc == nil || session.dc.ReadyState() != webrtc.DataChannelStateOpen {
+		a.mu.Unlock()
+		return "", errors.New("Conéctate al canal del anfitrión antes de entrar a voz.")
+	}
+	id := strconv.FormatUint(voiceRequestSequence.Add(1), 36)
+	req := &voiceRequest{host: host, space: space, replyType: replyType, channel: session.dc, result: make(chan voiceResponse, 1)}
+	if a.voiceRequests == nil {
+		a.voiceRequests = make(map[string]*voiceRequest)
+	}
+	a.voiceRequests[id] = req
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.voiceRequests, id)
+		a.mu.Unlock()
+	}()
+	data, err := json.Marshal(Packet{Type: requestType, Room: host, VoiceSpace: space, Kind: id})
+	if err != nil {
+		return "", err
+	}
+	if err = req.channel.SendText(string(data)); err != nil {
+		return "", errors.New("Se perdió la conexión con el anfitrión.")
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case response := <-req.result:
+		return response.text, response.err
+	case <-timer.C:
+		return "", errors.New("El anfitrión no respondió a la solicitud de voz.")
+	}
+}
+
+func (a *App) deliverVoiceReplyLocked(host string, ch *webrtc.DataChannel, packet Packet) {
+	req := a.voiceRequests[packet.Kind]
+	if req == nil || req.host != host || req.channel != ch || req.space != packet.VoiceSpace ||
+		req.replyType != packet.Type || packet.Room != host || a.currentChannelCodeLocked() != host {
+		return
+	}
+	select {
+	case req.result <- voiceResponse{text: packet.Text}:
+	default:
+	}
+}
+
+func (a *App) cancelVoiceRequestsLocked(host string) {
+	for _, req := range a.voiceRequests {
+		if req.host == host {
+			select {
+			case req.result <- voiceResponse{err: errors.New("Se perdió la conexión con el anfitrión.")}:
+			default:
+			}
+		}
+	}
 }
 
 type sharedVoiceAccess struct {
@@ -40,35 +109,15 @@ func (a *App) RequestSharedVoiceAccess(channel, space string) (string, error) {
 		return encodeVoiceAccess(a.issueSharedVoice(channel, space, personal, a.GetUsername()))
 	}
 
-	a.mu.Lock()
-	session := a.peers[channel]
-	if channel != a.currentChannelCodeLocked() || session == nil || session.dc == nil ||
-		session.dc.ReadyState() != webrtc.DataChannelStateOpen {
-		a.mu.Unlock()
-		return "", errors.New("Conéctate al canal del anfitrión antes de entrar a voz.")
+	raw, err := a.requestVoicePacket(channel, space, "livekit_request", "livekit_reply", 8*time.Second)
+	if err != nil {
+		return "", err
 	}
-	reply := &sharedVoiceReply{channel, space, strconv.FormatInt(time.Now().UnixNano(), 36), make(chan string, 1)}
-	a.sharedVoiceReply = reply
-	ch := session.dc
-	a.mu.Unlock()
-	defer func() {
-		a.mu.Lock()
-		if a.sharedVoiceReply == reply {
-			a.sharedVoiceReply = nil
-		}
-		a.mu.Unlock()
-	}()
-	sendVoicePresence(ch, Packet{Type: "livekit_request", Room: channel, VoiceSpace: space, Kind: reply.request})
-	select {
-	case raw := <-reply.result:
-		var access sharedVoiceAccess
-		if json.Unmarshal([]byte(raw), &access) != nil {
-			return "", errors.New("El anfitrión devolvió un permiso de voz inválido.")
-		}
-		return encodeVoiceAccess(access)
-	case <-time.After(8 * time.Second):
-		return "", errors.New("El anfitrión no respondió a la solicitud de voz.")
+	var access sharedVoiceAccess
+	if json.Unmarshal([]byte(raw), &access) != nil {
+		return "", errors.New("El anfitrión devolvió un permiso de voz inválido.")
 	}
+	return encodeVoiceAccess(access)
 }
 
 func encodeVoiceAccess(access sharedVoiceAccess) (string, error) {
@@ -83,29 +132,36 @@ func (a *App) handleSharedVoicePacket(remoteID string, ch *webrtc.DataChannel, p
 	switch packet.Type {
 	case "livekit_reply":
 		a.mu.Lock()
-		reply := a.sharedVoiceReply
-		session := a.peers[remoteID]
-		if reply != nil && session != nil && session.dc == ch && remoteID == packet.Room &&
-			remoteID == reply.host && a.currentChannelCodeLocked() == remoteID &&
-			reply.space == packet.VoiceSpace && reply.request == packet.Kind {
-			select {
-			case reply.result <- packet.Text:
-			default:
-			}
-		}
+		a.deliverVoiceReplyLocked(remoteID, ch, packet)
 		a.mu.Unlock()
 	case "livekit_request":
 		a.mu.Lock()
 		session := a.peers[remoteID]
-		authorized := a.isHost && a.myCode == packet.Room && session != nil && session.dc == ch
-		if authorized {
-			authorized = time.Since(session.lastVoiceRequest) >= time.Second
-			if authorized {
-				session.lastVoiceRequest = time.Now()
+		isHostPeer := a.isHost && a.myCode == packet.Room && session != nil && session.dc == ch
+		limited := false
+		if isHostPeer {
+			now := time.Now()
+			recent := session.voiceRequestTimes[:0]
+			for _, at := range session.voiceRequestTimes {
+				if now.Sub(at) < time.Second {
+					recent = append(recent, at)
+				}
+			}
+			session.voiceRequestTimes = recent
+			limited = len(recent) >= 4
+			if !limited {
+				session.voiceRequestTimes = append(recent, now)
 			}
 		}
 		a.mu.Unlock()
-		if authorized && packet.VoiceSpace != "general" && voiceRoomID.MatchString(packet.Room+"/"+packet.VoiceSpace) && len(packet.Kind) <= 24 {
+		if limited {
+			// A rapid repeat must receive a response instead of timing out.
+			if len(packet.Kind) <= 24 && voiceRoomID.MatchString(packet.Room+"/"+packet.VoiceSpace) {
+				raw, _ := json.Marshal(sharedVoiceAccess{Error: "Espera un momento antes de volver a solicitar acceso."})
+				sendVoicePresence(ch, Packet{Type: "livekit_reply", Room: packet.Room, VoiceSpace: packet.VoiceSpace, Kind: packet.Kind, Text: string(raw)})
+			}
+		}
+		if isHostPeer && !limited && packet.VoiceSpace != "general" && voiceRoomID.MatchString(packet.Room+"/"+packet.VoiceSpace) && len(packet.Kind) <= 24 {
 			go func() {
 				access := a.issueSharedVoice(packet.Room, packet.VoiceSpace, remoteID, remoteID)
 				raw, _ := json.Marshal(access)

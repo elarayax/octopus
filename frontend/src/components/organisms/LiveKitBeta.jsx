@@ -163,7 +163,7 @@ export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, pres
           throw new Error('El servicio de voz devolvió una conexión inválida.');
         }
         if (controller.signal.aborted) return;
-        await session.connect(server_url, participant_token);
+        await session.connect(server_url, participant_token, { maxRetries: 1 });
         if (controller.signal.aborted || session.name !== roomName) {
           await session.disconnect();
           if (!controller.signal.aborted) throw new Error('El servicio autorizó una sala distinta.');
@@ -203,6 +203,8 @@ export default function LiveKitBeta({ tokenEndpoint, roomName, channelCode, pres
         setRoom(session);
       } catch (failure) {
         void releasePresence();
+        session.off(RoomEvent.Disconnected, disconnected);
+        await session.disconnect().catch(() => {});
         if (!controller.signal.aborted) {
           setError(typeof failure === 'string' ? failure : failure?.message || 'No se pudo conectar a voz.');
         }

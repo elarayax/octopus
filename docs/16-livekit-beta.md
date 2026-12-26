@@ -82,3 +82,25 @@ administración y la sincronización del catálogo se describen en
 Las pruebas automatizadas de Go y la compilación del frontend pasaron en la
 integración local. Queda pendiente verificar audio, vídeo y pantalla entre
 equipos reales en redes distintas.
+
+## Admisión y recuperación entre canales
+
+Las solicitudes de credenciales y de entrada tienen identificadores
+independientes. Octopus comprueba el anfitrión, el canal de datos y la sala al
+recibir cada respuesta. Al cambiar de canal o perder la conexión con el
+anfitrión, las solicitudes pendientes se cancelan.
+
+La solicitud de credenciales vence a los 8 segundos y la admisión a los 4.
+El anfitrión limita ráfagas de solicitudes de credenciales y comunica el
+rechazo. LiveKit permite un reintento inicial y libera la sesión si falla.
+El usuario puede volver a intentar desde la sala.
+
+El anfitrión conserva la autoridad de admisión. Si se desconecta, los nuevos
+ingresos requieren que vuelva a estar disponible. Las pistas ya conectadas
+dependen de que LiveKit permanezca operativo. No hay transferencia automática
+de autoridad.
+
+Las pruebas locales con tres clientes Pion comprobaron admisiones simultáneas,
+rechazo por cupo y reingreso después de liberar reservas. Estas pruebas
+transportaron datos P2P y no audio ni vídeo de LiveKit. Sigue pendiente la
+prueba multimedia entre equipos independientes.

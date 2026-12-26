@@ -175,6 +175,7 @@ export namespace main {
 	    }
 	}
 	export class DirectMessage {
+	    channelCode?: string;
 	    id?: number;
 	    own?: boolean;
 	    edited?: boolean;
@@ -197,6 +198,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.channelCode = source["channelCode"];
 	        this.id = source["id"];
 	        this.own = source["own"];
 	        this.edited = source["edited"];
@@ -249,6 +251,7 @@ export namespace main {
 	    }
 	}
 	export class Message {
+	    channelCode?: string;
 	    id?: number;
 	    own?: boolean;
 	    edited?: boolean;
@@ -265,6 +268,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.channelCode = source["channelCode"];
 	        this.id = source["id"];
 	        this.own = source["own"];
 	        this.edited = source["edited"];

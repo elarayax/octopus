@@ -30,15 +30,15 @@ var vercelClient = &http.Client{
 }
 
 type PeerSession struct {
-	id               string
-	channelCode      string
-	historyMu        sync.Mutex
-	historyAssembly  channelHistoryAssembly
-	pc               *webrtc.PeerConnection
-	dc               *webrtc.DataChannel // texto: fiable y ordenado
-	dca              *webrtc.DataChannel // audio: no fiable, sin orden (baja latencia)
-	dcv              *webrtc.DataChannel // video: no fiable, sin orden (frames JPEG)
-	lastVoiceRequest time.Time
+	id                string
+	channelCode       string
+	historyMu         sync.Mutex
+	historyAssembly   channelHistoryAssembly
+	pc                *webrtc.PeerConnection
+	dc                *webrtc.DataChannel // texto: fiable y ordenado
+	dca               *webrtc.DataChannel // audio: no fiable, sin orden (baja latencia)
+	dcv               *webrtc.DataChannel // video: no fiable, sin orden (frames JPEG)
+	voiceRequestTimes []time.Time
 }
 
 func generateRoomCode() string {
@@ -294,7 +294,7 @@ func (a *App) setupDataChannel(remoteID string, dc *webrtc.DataChannel) {
 				}
 				return
 			}
-			if dc.Label() == "chat" && (a.handleSharedVoicePacket(remoteID, dc, pkt) || a.handleVoiceSpacePacket(remoteID, pkt)) {
+			if dc.Label() == "chat" && (a.handleSharedVoicePacket(remoteID, dc, pkt) || a.handleVoiceSpacePacket(remoteID, dc, pkt)) {
 				return
 			}
 			if pkt.Type == "audio" {
@@ -772,6 +772,8 @@ func postSignal(from, to, sigType, sdp string) error {
 
 func (a *App) removePeer(id string) {
 	a.mu.Lock()
+	a.cancelVoiceRequestsLocked(id)
+	delete(a.voiceReservations, id)
 	delete(a.connectingPeers, id)
 	var remaining int
 	_, wasInVoice := a.voicePeers[id]

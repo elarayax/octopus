@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"strconv"
 	"time"
 
 	"github.com/pion/webrtc/v4"
@@ -178,33 +177,13 @@ func (a *App) JoinVoiceSpace(channel, space string) error {
 		a.publishVoicePresence()
 		return nil
 	}
-	session := a.peers[channel]
-	if session == nil {
-		a.mu.Unlock()
-		return errors.New("Conéctate al anfitrión para entrar a la sala.")
-	}
-	reply := make(chan string, 1)
-	token := strconv.FormatInt(time.Now().UnixNano(), 36)
-	a.voiceJoinReply = reply
-	a.voiceJoinToken = token
-	ch := session.dc
 	a.mu.Unlock()
-	defer func() {
-		a.mu.Lock()
-		if a.voiceJoinReply == reply {
-			a.voiceJoinReply = nil
-			a.voiceJoinToken = ""
-		}
-		a.mu.Unlock()
-	}()
-	sendVoicePresence(ch, Packet{Type: "voice_space_enter", Room: channel, VoiceSpace: space, Kind: token})
-	select {
-	case message := <-reply:
-		if message != "" {
-			return errors.New(message)
-		}
-	case <-time.After(4 * time.Second):
-		return errors.New("El anfitrión no respondió a la solicitud de voz.")
+	message, err := a.requestVoicePacket(channel, space, "voice_space_enter", "voice_space_reply", 4*time.Second)
+	if err != nil {
+		return err
+	}
+	if message != "" {
+		return errors.New(message)
 	}
 	a.mu.Lock()
 	if channel != a.currentChannelCodeLocked() {
@@ -231,7 +210,7 @@ func (a *App) publishVoicePresence() {
 	}
 }
 
-func (a *App) handleVoiceSpacePacket(remoteID string, packet Packet) bool {
+func (a *App) handleVoiceSpacePacket(remoteID string, ch *webrtc.DataChannel, packet Packet) bool {
 	switch packet.Type {
 	case "voice_spaces":
 		var spaces []VoiceSpace
@@ -248,7 +227,7 @@ func (a *App) handleVoiceSpacePacket(remoteID string, packet Packet) bool {
 	case "voice_space_enter":
 		a.mu.Lock()
 		session := a.peers[remoteID]
-		if !a.isHost || packet.Room != a.myCode || session == nil {
+		if !a.isHost || packet.Room != a.myCode || session == nil || session.dc != ch {
 			a.mu.Unlock()
 			return true
 		}
@@ -261,15 +240,10 @@ func (a *App) handleVoiceSpacePacket(remoteID string, packet Packet) bool {
 		}
 		ch := session.dc
 		a.mu.Unlock()
-		sendVoicePresence(ch, Packet{Type: "voice_space_reply", Room: packet.Room, Text: response, Kind: packet.Kind})
+		sendVoicePresence(ch, Packet{Type: "voice_space_reply", Room: packet.Room, VoiceSpace: packet.VoiceSpace, Text: response, Kind: packet.Kind})
 	case "voice_space_reply":
 		a.mu.Lock()
-		if remoteID == packet.Room && remoteID == a.currentChannelCodeLocked() && a.voiceJoinReply != nil && packet.Kind == a.voiceJoinToken {
-			select {
-			case a.voiceJoinReply <- packet.Text:
-			default:
-			}
-		}
+		a.deliverVoiceReplyLocked(remoteID, ch, packet)
 		a.mu.Unlock()
 	default:
 		return false

@@ -87,3 +87,22 @@ primer contacto. Véase [Administración y voz](14-administracion-y-voz.md).
 Origen de la corrección de sincronización: `d3e6fcc` en
 `arreglos_generales`. La integración local es selectiva y aún no tiene commit.
 Véanse [Chat e historial](13-chat-e-historial.md) y [WebRTC](04-webrtc.md).
+
+### 26 de diciembre · Estabilización de admisión de voz entre canales
+
+- Cada solicitud de credenciales y admisión tiene un identificador propio.
+  Las respuestas se vinculan al canal, sala y conexión P2P correspondientes.
+- Se cancelan solicitudes pendientes al desconectarse el anfitrión o cambiar
+  de canal. El anfitrión responde cuando se supera el límite de solicitudes
+  rápidas y admite ráfagas pequeñas de solicitudes legítimas.
+- Se comprueba el envío P2P y se libera la sesión de LiveKit al fallar la
+  conexión. El SDK permite un reintento inicial.
+- Las pruebas locales con tres clientes Pion verificaron admisión simultánea,
+  límite de capacidad y reingreso tras liberar reservas. La compilación del
+  frontend y las pruebas Go focalizadas finalizaron correctamente.
+- Quedan pendientes las pruebas multimedia entre dispositivos y redes reales.
+  El emisor compartido y LiveKit accesible siguen siendo requisitos del anfitrión.
+
+Se mantiene la propiedad del canal. El anfitrión temporal se evaluó como
+posible evolución y queda pendiente de definir delegación y autorización.
+Véase [LiveKit beta](16-livekit-beta.md).
